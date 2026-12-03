@@ -11,6 +11,7 @@ var animation_player: AnimationPlayer
 var active_animation := ""
 # One non-sensitive marker per debug Android session, for emulator smoke tests.
 var _android_touch_move_reported := false
+var _android_touch_stop_reported := false
 
 func _ready() -> void:
 	var capsule := CapsuleShape3D.new()
@@ -59,8 +60,12 @@ func _play_animation(clip: String) -> void:
 # Touch input is canceled when paused or backgrounded. Clear horizontal
 # inertia too, so resuming cannot cause unintended movement without input.
 func stop_horizontal_motion() -> void:
+	var was_moving := Vector2(velocity.x, velocity.z).length() > 0.12
 	velocity.x = 0.0
 	velocity.z = 0.0
+	if was_moving and not _android_touch_stop_reported and OS.has_feature("android") and OS.is_debug_build():
+		_android_touch_stop_reported = true
+		print("VP_ANDROID_MOTION_STOPPED")
 
 func _physics_process(delta: float) -> void:
 	if not controls or not camera_pivot:

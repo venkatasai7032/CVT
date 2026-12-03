@@ -143,6 +143,12 @@ class TouchMarkerTests(unittest.TestCase):
         self.assertEqual(fake.checks, 2)
         sleep.assert_called_once_with(2)
 
+    def test_background_marker_does_not_require_game_focus(self):
+        class Fake:
+            def require_running(self): raise AssertionError('focus must not be required')
+            def run(self, *args, **kwargs): return 'VP_ANDROID_MOTION_STOPPED'
+        smoke.wait_for_marker(Fake(), 'VP_ANDROID_MOTION_STOPPED', require_focus=False)
+
     def test_missing_marker_fails(self):
         class Fake:
             def require_running(self): pass
