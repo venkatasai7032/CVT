@@ -14,6 +14,8 @@ on:
       - 'scripts/test-export-pack.sh'
       - 'scripts/check-exported-pack.gd'
       - 'scripts/check-render.gd'
+      - 'scripts/test-android-emulator.py'
+      - 'tests/test_android_emulator_smoke.py'
       - 'scripts/test-desktop-render.sh'
       - 'scripts/check-android-device.py'
       - 'tests/test_android_device_check.py'
@@ -39,6 +41,8 @@ on:
       - 'scripts/test-export-pack.sh'
       - 'scripts/check-exported-pack.gd'
       - 'scripts/check-render.gd'
+      - 'scripts/test-android-emulator.py'
+      - 'tests/test_android_emulator_smoke.py'
       - 'scripts/test-desktop-render.sh'
       - 'scripts/check-android-device.py'
       - 'tests/test_android_device_check.py'
@@ -61,6 +65,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Test emulator smoke logic
+        run: python3 tests/test_android_emulator_smoke.py
       - name: Test export diagnostic redaction
         run: python3 tests/test_ci_export_report.py
       - name: Test failure annotation wiring

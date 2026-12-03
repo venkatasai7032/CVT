@@ -35,6 +35,8 @@ jobs:
           test -x "$ANDROID_HOME/platform-tools/adb" || { echo '::error::Android SDK platform-tools missing'; exit 1; }
           test -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" || { echo '::error::Android SDK build-tools 34.0.0 missing'; exit 1; }
           test -d "$ANDROID_HOME/platforms/android-34" || { echo '::error::Android platform 34 missing'; exit 1; }
+      - name: Test emulator smoke logic
+        run: python3 tests/test_android_emulator_smoke.py
       - name: Test export diagnostic redaction
         run: python3 tests/test_ci_export_report.py
       - name: Test failure annotation wiring
@@ -123,4 +125,42 @@ jobs:
           name: vice-patrol-android-debug
           path: mobile/export/vice-patrol-debug.apk
           if-no-files-found: error
+          retention-days: 7
+
+  android-emulator-smoke:
+    needs: android-debug
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download this run's verified debug APK
+        uses: actions/download-artifact@v4
+        with:
+          name: vice-patrol-android-debug
+          path: emulator-apk
+      - name: Check emulator smoke logic
+        run: python3 tests/test_android_emulator_smoke.py
+      - name: Enable emulator virtualization
+        run: |
+          if [ ! -e /dev/kvm ]; then echo '::error::KVM unavailable on this runner'; exit 1; fi
+          sudo chmod a+rw /dev/kvm
+      # Third-party action pinned to an immutable v2 commit. Emulator system
+      # image and tools are downloaded by Android SDK tooling on the runner.
+      - name: Run Android emulator smoke
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: ./scripts/ci-run-annotated.sh python3 scripts/test-android-emulator.py --apk emulator-apk/vice-patrol-debug.apk --output "$RUNNER_TEMP/vice-patrol-emulator"
+      - name: Upload emulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vice-patrol-emulator-smoke
+          path: ${{ runner.temp }}/vice-patrol-emulator/*.png
+          if-no-files-found: warn
           retention-days: 7

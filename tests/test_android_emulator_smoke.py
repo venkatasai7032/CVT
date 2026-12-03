@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Synthetic PNG and fake-ADB tests; these do not run an emulator."""
+import importlib.util
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import zlib
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'test-android-emulator.py'
+spec = importlib.util.spec_from_file_location('vp_emulator_smoke', SCRIPT)
+smoke = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(smoke)
+
+
+def chunk(name, data):
+    return struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data) & 0xffffffff)
+
+
+def png(mode=0, bpp=4, dark=False):
+    width, height = 400, 300
+    rows, prev = [], bytearray(width * bpp)
+    for y in range(height):
+        row = bytearray()
+        for x in range(width):
+            v = (x + 3*y) % 256
+            if dark:
+                v //= 4
+            row.extend((v, (v * 2) % 256, (v * 3) % 256))
+            if bpp == 4:
+                row.append(255)
+        data = bytearray()
+        for i, value in enumerate(row):
+            left = row[i-bpp] if i >= bpp else 0
+            up = prev[i]
+            corner = prev[i-bpp] if i >= bpp else 0
+            if mode == 0: predictor = 0
+            elif mode == 1: predictor = left
+            elif mode == 2: predictor = up
+            elif mode == 3: predictor = (left+up)//2
+            else:
+                p = left+up-corner
+                a,b,c = abs(p-left),abs(p-up),abs(p-corner)
+                predictor = left if a <= b and a <= c else up if b <= c else corner
+            data.append((value-predictor) & 255)
+        rows.append(bytes([mode])+data)
+        prev = row
+    header = struct.pack('>IIBBBBB', width, height, 8, 6 if bpp == 4 else 2, 0, 0, 0)
+    return smoke.PNG_MAGIC + chunk(b'IHDR', header) + chunk(b'IDAT', zlib.compress(b''.join(rows))) + chunk(b'IEND', b'')
+
+
+class ScreenshotTests(unittest.TestCase):
+    def test_all_filters_and_rgb_rgba(self):
+        reference = smoke.summarize_png(png())
+        self.assertGreaterEqual(reference['colors'], 8)
+        for bpp in (3, 4):
+            for mode in range(5):
+                report = smoke.summarize_png(png(mode, bpp))
+                self.assertEqual(report, reference)
+
+    def test_rejects_invalid_and_truncated_png(self):
+        valid = png()
+        for bad in (b'', valid[:-5], valid[:25] + b'X' + valid[26:]):
+            with self.assertRaises(ValueError):
+                smoke.summarize_png(bad)
+
+    def test_brightness_difference(self):
+        self.assertLess(smoke.summarize_png(png(dark=True))['mean'], smoke.summarize_png(png())['mean'] * 0.7)
+
+
+class EmulatorGuardTests(unittest.TestCase):
+    def test_fixed_emulator_target_for_all_commands(self):
+        with patch.object(smoke.subprocess, 'run') as runner:
+            runner.return_value.returncode = 0
+            runner.return_value.stdout = b'1\n'
+            smoke.Emulator('fake-adb').require_emulator()
+            self.assertEqual(runner.call_args.args[0][:3], ['fake-adb', '-s', 'emulator-5554'])
+
+    def test_refuses_non_emulator_before_install(self):
+        with tempfile.TemporaryDirectory() as temp:
+            apk = Path(temp) / 'game.apk'
+            apk.write_bytes(b'fake')
+            with patch.object(smoke.subprocess, 'run') as runner:
+                runner.return_value.returncode = 0
+                runner.return_value.stdout = b'0\n'
+                with self.assertRaisesRegex(RuntimeError, 'not the expected'):
+                    smoke.run_smoke('fake-adb', apk, Path(temp) / 'out')
+                self.assertEqual(runner.call_count, 1)
+                self.assertNotIn('install', runner.call_args.args[0])
+
+
+if __name__ == '__main__':
+    unittest.main()

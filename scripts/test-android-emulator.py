@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Smoke-test the debug APK on the disposable CI emulator only, not a phone."""
+from __future__ import annotations
+import argparse
+import hashlib
+import struct
+import subprocess
+import sys
+import time
+import zlib
+from pathlib import Path
+
+SERIAL = 'emulator-5554'
+PACKAGE = 'org.vicepatrol.mobile'
+PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
+
+
+def summarize_png(png: bytes) -> dict:
+    """Read Android's 8-bit RGB/RGBA screencap and sample its center.
+
+    Checks chunk CRCs and bounds; no external Python image library is needed.
+    This tests coarse visual changes, not visual correctness or device FPS.
+    """
+    if not png.startswith(PNG_MAGIC) or len(png) > 50_000_000:
+        raise ValueError('invalid PNG')
+    pos, size, packed, seen_end = 8, None, bytearray(), False
+    while pos + 12 <= len(png):
+        length = struct.unpack_from('>I', png, pos)[0]
+        if length > 50_000_000 or pos + 12 + length > len(png):
+            raise ValueError('invalid PNG chunk length')
+        kind = png[pos + 4:pos + 8]
+        chunk = png[pos + 8:pos + 8 + length]
+        crc = struct.unpack_from('>I', png, pos + 8 + length)[0]
+        if zlib.crc32(kind + chunk) & 0xffffffff != crc:
+            raise ValueError('invalid PNG CRC')
+        if kind == b'IHDR':
+            if size is not None or length != 13:
+                raise ValueError('invalid PNG header')
+            width, height, depth, color, compression, filtering, interlace = struct.unpack('>IIBBBBB', chunk)
+            if not (400 <= width <= 4096 and 300 <= height <= 4096 and depth == 8 and color in (2, 6) and compression == filtering == interlace == 0):
+                raise ValueError('unsupported screenshot format or dimensions')
+            size = (width, height, 3 if color == 2 else 4)
+        elif kind == b'IDAT':
+            if size is None:
+                raise ValueError('PNG data before header')
+            packed.extend(chunk)
+        elif kind == b'IEND':
+            seen_end = True
+            break
+        pos += length + 12
+    if size is None or not seen_end or not packed:
+        raise ValueError('incomplete PNG')
+    width, height, bpp = size
+    stride = width * bpp
+    expected = (stride + 1) * height
+    decoder = zlib.decompressobj()
+    raw = decoder.decompress(packed, expected + 1)
+    if len(raw) != expected or not decoder.eof:
+        raise ValueError('invalid PNG pixel data')
+    prev = bytearray(stride)
+    colors = set()
+    total, count = 0, 0
+    for y in range(height):
+        start = y * (stride + 1)
+        mode = raw[start]
+        source = raw[start + 1:start + 1 + stride]
+        row = bytearray(stride)
+        for i, value in enumerate(source):
+            left = row[i - bpp] if i >= bpp else 0
+            up = prev[i]
+            upper_left = prev[i - bpp] if i >= bpp else 0
+            if mode == 0:
+                predictor = 0
+            elif mode == 1:
+                predictor = left
+            elif mode == 2:
+                predictor = up
+            elif mode == 3:
+                predictor = (left + up) // 2
+            elif mode == 4:
+                p = left + up - upper_left
+                pa, pb, pc = abs(p - left), abs(p - up), abs(p - upper_left)
+                predictor = left if pa <= pb and pa <= pc else up if pb <= pc else upper_left
+            else:
+                raise ValueError('unsupported PNG filter')
+            row[i] = (value + predictor) & 255
+        if height * 30 // 100 <= y < height * 65 // 100 and y % 8 == 0:
+            for x in range(width * 30 // 100, width * 70 // 100, 8):
+                r, g, b = row[x*bpp:x*bpp+3]
+                total += r + g + b
+                count += 1
+                colors.add((r // 8, g // 8, b // 8))
+        prev = row
+    if not count:
+        raise ValueError('empty screenshot sample')
+    return {'width': width, 'height': height, 'mean': total / (count * 3 * 255), 'colors': len(colors)}
+
+
+class Emulator:
+    def __init__(self, adb: str):
+        self.adb = adb
+
+    def run(self, *args: str, binary: bool = False, timeout: int = 60):
+        result = subprocess.run([self.adb, '-s', SERIAL, *args], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, timeout=timeout, check=False)
+        if result.returncode:
+            raise RuntimeError('adb command failed: ' + ' '.join(args[:3]))
+        return result.stdout if binary else result.stdout.decode('utf-8', 'replace').strip()
+
+    def require_emulator(self) -> None:
+        if self.run('shell', 'getprop', 'ro.kernel.qemu') != '1':
+            raise RuntimeError('selected target is not the expected Android emulator')
+
+    def require_running(self) -> None:
+        if not self.run('shell', 'pidof', PACKAGE):
+            raise RuntimeError('game process is not running')
+        focus = self.run('shell', 'dumpsys', 'window')
+        if not any(PACKAGE in line for line in focus.splitlines() if 'mCurrentFocus=' in line):
+            raise RuntimeError('game window is not in focus')
+
+    def screenshot(self, path: Path) -> dict:
+        png = self.run('exec-out', 'screencap', '-p', binary=True)
+        report = summarize_png(png)
+        path.write_bytes(png)
+        return report
+
+
+def run_smoke(adb: str, apk: Path, output: Path) -> None:
+    if not apk.is_file() or apk.stat().st_size == 0:
+        raise RuntimeError('debug APK missing')
+    emu = Emulator(adb)
+    # Fixed target + emulator property guard before any modifying ADB command.
+    emu.require_emulator()
+    output.mkdir(parents=True, exist_ok=True)
+    sha = hashlib.sha256(apk.read_bytes()).hexdigest()
+    result = emu.run('install', '-r', str(apk), timeout=180)
+    if 'Success' not in result:
+        raise RuntimeError('APK installation did not report success')
+    launch = emu.run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', PACKAGE, timeout=120)
+    if 'Error' in launch or 'Status: ok' not in launch:
+        raise RuntimeError('launch did not report success')
+    # Give the 3D scene time to initialize; no frame-rate claims are made.
+    time.sleep(20)
+    emu.require_running()
+    before = emu.screenshot(output / '01-game.png')
+    if before['width'] <= before['height'] or before['colors'] < 8:
+        raise RuntimeError('game screenshot is not landscape or has a nearly uniform center')
+    emu.run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    time.sleep(3)
+    emu.require_running()
+    paused = emu.screenshot(output / '02-pause.png')
+    if (before['width'], before['height']) != (paused['width'], paused['height']) or paused['mean'] >= before['mean'] * 0.7:
+        raise RuntimeError('Back did not produce the expected darker pause overlay')
+    emu.run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    time.sleep(3)
+    emu.require_running()
+    resumed = emu.screenshot(output / '03-resume.png')
+    if (before['width'], before['height']) != (resumed['width'], resumed['height']) or abs(before['mean'] - resumed['mean']) > 0.12:
+        raise RuntimeError('second Back did not restore the expected game view')
+    print(f'::notice::Emulator installed APK SHA-256 {sha}; landscape {before["width"]}x{before["height"]}; Back pause/resume screenshots passed coarse brightness checks.')
+    print('Android emulator smoke passed; this is not a physical-device or performance test.')
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--adb', default='adb')
+    parser.add_argument('--apk', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        run_smoke(args.adb, args.apk, args.output)
+    except (RuntimeError, OSError, ValueError, zlib.error, subprocess.TimeoutExpired) as exc:
+        print(f'FAIL: emulator smoke: {exc}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
