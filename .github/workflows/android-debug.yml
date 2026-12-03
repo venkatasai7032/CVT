@@ -144,12 +144,23 @@ jobs:
         run: |
           if [ ! -e /dev/kvm ]; then echo '::error::KVM unavailable on this runner'; exit 1; fi
           sudo chmod a+rw /dev/kvm
+      - name: Start virtual display for Mesa host graphics
+        run: |
+          Xvfb :99 -screen 0 1280x720x24 +extension GLX -nolisten tcp > "$RUNNER_TEMP/emulator-xvfb.log" 2>&1 &
+          for attempt in $(seq 1 20); do
+            if xdpyinfo -display :99 >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          echo '::error::Virtual display did not start'
+          exit 1
       # Third-party action pinned to an immutable v2 commit. Emulator system
       # image and tools are downloaded by Android SDK tooling on the runner.
       - name: Run Android emulator smoke
         env:
           # Public, low-resolution disposable-emulator diagnostic only.
           VP_EMULATOR_EMIT_THUMB: '1'
+          DISPLAY: ':99'
+          LIBGL_ALWAYS_SOFTWARE: '1'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 34
@@ -157,7 +168,7 @@ jobs:
           arch: x86_64
           profile: pixel_2
           emulator-boot-timeout: 600
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu host -no-snapshot -noaudio -no-boot-anim
           script: ./scripts/ci-run-annotated.sh python3 scripts/test-android-emulator.py --apk emulator-apk/vice-patrol-debug.apk --output "$RUNNER_TEMP/vice-patrol-emulator"
       - name: Upload emulator screenshots
         if: always()
