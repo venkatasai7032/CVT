@@ -16,7 +16,7 @@ if (( status == 0 && results[1] != 0 )); then status="${results[1]}"; fi
 if (( status != 0 )); then
   # Prefer actual failure lines to unrelated informational output. The final
   # lines are still exposed when a tool exits without emitting such a marker.
-  lines="$(grep -E 'FAIL:|SCRIPT ERROR:|Parse Error:|^ERROR:|Godot logged an error|Test did not emit' "$log" | tail -20 || true)"
+  lines="$(grep -E -A1 'FAIL:|SCRIPT ERROR:|Parse Error:|^ERROR:|Godot logged an error|Test did not emit' "$log" | grep -v '^--$' | tail -30 || true)"
   if [[ -z "$lines" ]]; then lines="$(tail -n 10 "$log")"; fi
   while IFS= read -r line; do
     [[ -n "$line" ]] || continue

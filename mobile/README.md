@@ -10,7 +10,7 @@ In the editor run the main scene. Keyboard: WASD/arrows and Shift; Escape pauses
 GODOT_BIN=/path/to/godot-4.4.1 ./scripts/test-mobile.sh
 ```
 
-The runner requires each test's success marker and rejects Godot `ERROR:`, script and parse error logs even if Godot exits zero. The two exact errors from this sandbox's renderer/fontconfig-free build are allowed; they mean graphics and system fonts were not verified. This log check cannot detect every failure.
+The runner requires each test's success marker and rejects Godot `ERROR:`, script and parse error logs even if Godot exits zero. Two exact errors from this sandbox's renderer/fontconfig-free build are allowed; during headless import only, an exact dummy texture lookup error plus its exact Godot source location is also allowed. Fresh-import tests independently inspect decoded character texture dimensions and sample pixels. None of this verifies graphics or system fonts. This log check cannot detect every failure.
 
 See `../docs/MOBILE_ROADMAP.md` for phase gates and `../docs/PROJECT_STATUS.md` for handoff.
 

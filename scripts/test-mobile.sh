@@ -18,7 +18,11 @@ run_godot() {
   if ! "$GODOT_BIN" "$@" 2>&1 | tee "$log"; then
     return 1
   fi
-  godot_log_is_clean "$log"
+  local mode=strict arg
+  for arg in "$@"; do
+    if [[ "$arg" == --import ]]; then mode=headless-import; fi
+  done
+  godot_log_is_clean "$log" "$mode"
 }
 run_godot --headless --editor --path "$ROOT/mobile" --import
 run_script() {

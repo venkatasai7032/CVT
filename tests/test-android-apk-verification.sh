@@ -54,6 +54,18 @@ for arg in "$@"; do
     printf 'not a real apk\n' > "${@: -1}"
     exit 0
   fi
+  if [[ "$arg" == --import && "${DUMMY_TEXTURE_IMPORT:-0}" == 1 ]]; then
+    echo 'ERROR: Parameter "t" is null.'
+    echo '   at: texture_2d_get (servers/rendering/dummy/storage/texture_storage.h:107)'
+  fi
+  if [[ "$arg" == --import && "${DUMMY_TEXTURE_WRONG_SOURCE:-0}" == 1 ]]; then
+    echo 'ERROR: Parameter "t" is null.'
+    echo '   at: other_source (other.cpp:107)'
+  fi
+  if [[ "$arg" == res://tests/*.gd && "${DUMMY_TEXTURE_DURING_TEST:-0}" == 1 ]]; then
+    echo 'ERROR: Parameter "t" is null.'
+    echo '   at: texture_2d_get (servers/rendering/dummy/storage/texture_storage.h:107)'
+  fi
   if [[ "$arg" == --import && "${IMPORT_LOG_ERROR:-0}" == 1 ]]; then
     echo 'ERROR: project resource failed'
   fi
@@ -94,6 +106,13 @@ if IMPORT_SCRIPT_ERROR=1 "$tmp/project/scripts/export-android-debug.sh" >/dev/nu
 fi
 if IMPORT_LOOKALIKE=1 "$tmp/project/scripts/export-android-debug.sh" >/dev/null 2>&1; then
   echo 'FAIL: an unknown error resembling a headless warning was accepted' >&2; exit 1
+fi
+DUMMY_TEXTURE_IMPORT=1 "$tmp/project/scripts/export-android-debug.sh" >/dev/null
+if DUMMY_TEXTURE_WRONG_SOURCE=1 "$tmp/project/scripts/export-android-debug.sh" >/dev/null 2>&1; then
+  echo 'FAIL: texture error from a different source was accepted' >&2; exit 1
+fi
+if DUMMY_TEXTURE_DURING_TEST=1 "$tmp/project/scripts/export-android-debug.sh" >/dev/null 2>&1; then
+  echo 'FAIL: texture error outside import was accepted' >&2; exit 1
 fi
 KNOWN_HEADLESS_ERRORS=1 "$tmp/project/scripts/export-android-debug.sh" >/dev/null
 [[ -s "$tmp/project/mobile/export/vice-patrol-debug.apk" ]]

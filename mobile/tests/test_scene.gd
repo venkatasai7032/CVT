@@ -9,6 +9,22 @@ func check(condition: bool, message: String) -> void:
 func _initialize() -> void:
 	call_deferred("run_test")
 
+func find_albedo_texture(node: Node) -> Texture2D:
+	if node is MeshInstance3D:
+		var instance := node as MeshInstance3D
+		if instance.mesh:
+			for surface in range(instance.mesh.get_surface_count()):
+				var material := instance.get_active_material(surface) as BaseMaterial3D
+				if material:
+					var texture := material.get_texture(BaseMaterial3D.TEXTURE_ALBEDO)
+					if texture:
+						return texture
+	for child in node.get_children():
+		var found := find_albedo_texture(child)
+		if found:
+			return found
+	return null
+
 func run_test() -> void:
 	var scene := load("res://scenes/main.tscn") as PackedScene
 	if not scene:
@@ -23,6 +39,20 @@ func run_test() -> void:
 		quit(1)
 		return
 	check(game.player.animation_player != null, "character GLB includes an animation player")
+	# Fresh headless GLB imports can log a dummy-renderer texture lookup error.
+	# Independently check actual decoded albedo data, including known pixels,
+	# so accepting that specific importer message cannot mask a missing texture.
+	var albedo := find_albedo_texture(game.player)
+	check(albedo != null, "character material has an albedo texture")
+	if albedo:
+		var image := albedo.get_image()
+		check(image != null, "character albedo texture decodes")
+		if image:
+			check(image.get_size() == Vector2i(256, 512), "character albedo has expected dimensions")
+			if image.get_size() == Vector2i(256, 512):
+				check(image.get_pixel(0, 0).is_equal_approx(Color8(43, 31, 22, 255)), "character albedo first sample preserved")
+				check(image.get_pixel(128, 256).is_equal_approx(Color8(236, 194, 154, 255)), "character albedo middle sample preserved")
+				check(image.get_pixel(64, 128).is_equal_approx(Color8(46, 105, 157, 255)), "character albedo blue sample preserved")
 	check(game.player.active_animation == "parado", "idle animation plays")
 	var controls := game.controls as TouchControls
 	# Simulate two independent touch fingers and verify release on app pause.
