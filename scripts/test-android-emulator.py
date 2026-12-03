@@ -173,11 +173,16 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
             print('::notice::Last emulator screenshot %dx%d, center colors %d, mean %.3f' % (report['width'], report['height'], report['colors'], report['mean']))
             if has_thumb:
                 emit_thumb(report['thumbnail'])
-        log = emu.run('logcat', '-d', '-v', 'brief', '-t', '5000', timeout=40)
-        keywords = ('godot', 'FATAL EXCEPTION', 'AndroidRuntime', 'Fatal signal', 'org.vicepatrol.mobile')
-        lines = [line for line in log.splitlines() if any(word in line for word in keywords)]
-        safe = ' | '.join(''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')[:220] for line in lines[-18:])
-        print(f'::notice::Emulator-only recent app log: {safe[:6000] or "no matching entries"}')
+        log = emu.run('logcat', '-d', '-v', 'brief', '-t', '10000', timeout=40)
+        crash = emu.run('logcat', '-b', 'crash', '-d', '-v', 'brief', '-t', '1000', timeout=40)
+        groups = {
+            'Godot': [line for line in log.splitlines() if '/godot' in line.lower()],
+            'Crash': crash.splitlines(),
+            'Process death or memory': [line for line in log.splitlines() if ('lowmemorykiller' in line.lower() or 'lmkd' in line.lower() or 'fatal signal' in line.lower() or ('org.vicepatrol.mobile' in line and ('died' in line or 'kill' in line.lower())))],
+        }
+        for label, lines in groups.items():
+            safe = ' | '.join(''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')[:280] for line in lines[-15:])
+            print(f'::notice::Emulator-only {label}: {safe[:6000] or "no matching entries"}')
     except (RuntimeError, OSError, ValueError, zlib.error, subprocess.TimeoutExpired):
         print('::warning::Emulator failure diagnostics unavailable')
 
