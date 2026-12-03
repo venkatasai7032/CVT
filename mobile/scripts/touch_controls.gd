@@ -25,6 +25,8 @@ const PAUSE_CLEARANCE := 8.0
 var safe_rect := Rect2()
 var exclusion_rect := Rect2()
 var _screen_transform := Transform2D.IDENTITY
+# Non-sensitive, once-per-session Android debug smoke marker only.
+var _android_multi_touch_reported := false
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -139,6 +141,11 @@ func joystick_draw_offset() -> Vector2:
 		return Vector2.ZERO
 	return (joystick_current - joystick_origin).limit_length(maxf(joystick_radius - JOYSTICK_KNOB_RADIUS, 0.0) * control_scale())
 
+# A look drag while three distinct native touch IDs own move, look and RUN.
+# This predicate is independently testable without enabling Android markers.
+func _simultaneous_gameplay_look(index: int, relative: Vector2) -> bool:
+	return index == look_finger and look_finger >= 0 and joystick_finger >= 0 and sprint_finger >= 0 and joystick_finger != look_finger and joystick_finger != sprint_finger and look_finger != sprint_finger and sprinting and movement.length() > 0.15 and relative.length() > 0.01
+
 func _input(event: InputEvent) -> void:
 	_check_screen_transform()
 	if event is InputEventScreenTouch:
@@ -179,6 +186,9 @@ func _input(event: InputEvent) -> void:
 			queue_redraw()
 		elif drag.index == look_finger:
 			look_changed.emit(drag.relative)
+			if not _android_multi_touch_reported and OS.has_feature("android") and OS.is_debug_build() and _simultaneous_gameplay_look(drag.index, drag.relative):
+				_android_multi_touch_reported = true
+				print("VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN")
 
 func _draw() -> void:
 	var origin := joystick_draw_origin()

@@ -196,6 +196,10 @@ Input Reader State (Nums of device: 3):
   Device 8: virtio_input_multi_touch_1
     Touch Input Mapper (mode - DIRECT):
       Viewport INTERNAL: displayId=0, uniqueId=private, port=0, orientation=1, logicalFrame=[0, 0, 1280, 720], isActive=[1]
+      RawToDisplay Transform: (ROT_0) (SCALE)
+          0.0391  0.0000  0.0000
+          0.0000  0.0220  0.0000
+          0.0000  0.0000  1.0000
   Device 9: virtio_input_multi_touch_2
     Touch Input Mapper (mode - DISABLED):
       Viewport INTERNAL: displayId=-1, uniqueId=, port=<none>, orientation=0, isActive=[0]
@@ -205,7 +209,8 @@ Input Reader State (Nums of device: 3):
 """
         observations = smoke.find_touch_viewports(dump, devices)
         self.assertEqual(observations, [
-            {'name': 'virtio_input_multi_touch_1', 'display_id': 0, 'orientation': 1, 'active': True},
+            {'name': 'virtio_input_multi_touch_1', 'display_id': 0, 'orientation': 1, 'active': True,
+             'rounded_transform': [[0.0391, 0.0, 0.0], [0.0, 0.022, 0.0], [0.0, 0.0, 1.0]]},
             {'name': 'virtio_input_multi_touch_2', 'display_id': -1, 'orientation': 0, 'active': False},
         ])
         self.assertNotIn('private', repr(observations))
@@ -252,7 +257,7 @@ Input Reader State (Nums of device: 3):
                 patch.object(smoke, 'find_touch_viewports', return_value=mappings):
             smoke.probe_emulator_multitouch(Fake())
         lines = output.getvalue().splitlines()
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 3)
         self.assertIn('candidates (20,', lines[0])
         self.assertIn('observations (20,', lines[1])
         self.assertIn('touch_15', lines[0])

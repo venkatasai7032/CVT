@@ -292,8 +292,17 @@ def find_touch_viewports(dump: str, devices: list[dict]) -> list[dict]:
             continue
         viewport = re.search(r'^[ \t]*Viewport [A-Z_]+: displayId=(-?\d{1,10}),[^\r\n]*?orientation=(-?\d{1,3}),[^\r\n]*?isActive=\[([01])\]', block, re.MULTILINE)
         if viewport:
-            matches.append({'name': name, 'display_id': int(viewport.group(1)),
-                            'orientation': int(viewport.group(2)), 'active': viewport.group(3) == '1'})
+            observation = {'name': name, 'display_id': int(viewport.group(1)),
+                           'orientation': int(viewport.group(2)), 'active': viewport.group(3) == '1'}
+            # Android dumps this affine matrix at four decimal places. It is
+            # diagnostic only: rounding makes it unsuitable for precise input.
+            number = r'(-?\d{1,6}\.\d{4})'
+            row = r'[ \t]+' + r'[ \t]+'.join([number] * 3) + r'[ \t]*\r?\n'
+            transform = re.search(r'^[ \t]*RawToDisplay Transform:[^\r\n]*\r?\n' + row * 3, block, re.MULTILINE)
+            if transform:
+                values = [float(value) for value in transform.groups()]
+                observation['rounded_transform'] = [values[i:i+3] for i in range(0, 9, 3)]
+            matches.append(observation)
     return matches
 
 
@@ -321,6 +330,10 @@ def probe_emulator_multitouch(emu: Emulator) -> None:
             f"{m['name']} display={m['display_id']} orientation={m['orientation']} active={m['active']}"
             for m in mappings[:16])
         print(f'::notice::InputReader touch viewport observations ({len(mappings)}, up to 16 shown; not input-delivery proof): {viewports or "none"}')
+        active_transforms = '; '.join(
+            f"{m['name']} rounded={m.get('rounded_transform', 'unavailable')}"
+            for m in [item for item in mappings if item['active'] and item['display_id'] == 0][:16])
+        print(f'::notice::Active display 0 raw-to-display matrix (rounded diagnostic only): {active_transforms or "unavailable"}')
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         print('::warning::Disposable emulator input capability probe was unavailable')
 

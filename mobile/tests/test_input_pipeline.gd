@@ -76,7 +76,20 @@ func run_test() -> void:
 	drag(11, left + Vector2(0, -80), Vector2(0, -80))
 	touch(12, look_pos, true)
 	drag(12, look_pos + Vector2(15, 0), Vector2(15, 0))
+	check(not controls._simultaneous_gameplay_look(12, Vector2(15, 0)), "multi-touch marker requires RUN")
 	touch(13, run_pos, true)
+	check(controls._simultaneous_gameplay_look(12, Vector2(15, 0)), "three distinct active touches satisfy marker predicate")
+	check(not controls._simultaneous_gameplay_look(11, Vector2(15, 0)), "joystick drag is not a look marker")
+	check(not controls._simultaneous_gameplay_look(12, Vector2.ZERO), "zero-relative look cannot satisfy marker")
+	var saved_sprint := controls.sprint_finger
+	controls.sprint_finger = controls.joystick_finger
+	check(not controls._simultaneous_gameplay_look(12, Vector2(15, 0)), "marker requires distinct touch IDs")
+	controls.sprint_finger = saved_sprint
+	var saved_movement := controls.movement
+	controls.movement = Vector2.ZERO
+	check(not controls._simultaneous_gameplay_look(12, Vector2(15, 0)), "stationary joystick cannot satisfy marker")
+	controls.movement = saved_movement
+	drag(12, look_pos + Vector2(30, 0), Vector2(15, 0))
 	for i in range(30):
 		await physics_frame
 	check(controls.movement.y < -0.9, "joystick reaches scene through Viewport")
@@ -93,6 +106,7 @@ func run_test() -> void:
 	check(game.player.global_position.distance_to(start) > 0.2, "touch moves the player")
 	check(game.player.active_animation == "correr", "running animation plays")
 	touch(11, left, false)
+	check(not controls._simultaneous_gameplay_look(12, Vector2(15, 0)), "multi-touch marker requires active movement")
 	touch(12, look_pos, false)
 	touch(13, run_pos, false)
 	await process_frame
