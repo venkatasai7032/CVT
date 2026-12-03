@@ -292,6 +292,28 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     emu.require_running()
     touch_resumed = emu.screenshot(output / '05-resume-touch.png')
     require_resumed_view(before, touch_resumed)
+    # Exercise Android app background/foreground without killing the process.
+    # This only simulates HOME on the disposable emulator, not real lifecycle
+    # delivery under calls, low memory, device rotation or thermal pressure.
+    original_pid = emu.run('shell', 'pidof', PACKAGE)
+    emu.run('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+    time.sleep(3)
+    if emu.run('shell', 'pidof', PACKAGE) != original_pid:
+        raise RuntimeError('game process did not survive emulator backgrounding')
+    foreground = emu.run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', PACKAGE, timeout=120)
+    if 'Error' in foreground or 'Status: ok' not in foreground:
+        raise RuntimeError('game foreground return did not report success')
+    time.sleep(3)
+    emu.require_running()
+    if emu.run('shell', 'pidof', PACKAGE) != original_pid:
+        raise RuntimeError('game was restarted instead of resuming from background')
+    background_pause = emu.screenshot(output / '06-after-background.png')
+    require_paused_view(before, background_pause)
+    emu.run('shell', 'input', 'touchscreen', 'tap', '640', '500')
+    time.sleep(3)
+    emu.require_running()
+    after_background = emu.screenshot(output / '07-after-foreground-resume.png')
+    require_resumed_view(before, after_background)
     # Single-finger injected touchscreen swipes, not simultaneous multi-touch
     # and not a substitute for physical-device input, comfort or performance.
     markers = ('VP_ANDROID_TOUCH_MOVED', 'VP_ANDROID_TOUCH_LOOKED')
@@ -302,12 +324,12 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     wait_for_marker(emu, markers[0])
     emu.run('shell', 'input', 'touchscreen', 'swipe', '900', '350', '1050', '350', '1500', timeout=30)
     wait_for_marker(emu, markers[1])
-    emu.screenshot(output / '06-after-touch.png')
+    emu.screenshot(output / '08-after-touch.png')
     emu.require_running()
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:
         raise RuntimeError('Godot emitted runtime errors; see emulator diagnostics')
-    print(f'::notice::Emulator installed APK SHA-256 {sha}; landscape {before["width"]}x{before["height"]}; Back and touch-button pause/resume screenshots plus single-finger movement/look markers passed.')
+    print(f'::notice::Emulator installed APK SHA-256 {sha}; landscape {before["width"]}x{before["height"]}; Back, touch buttons, background/resume and single-finger movement/look checks passed.')
     print('Android emulator smoke passed; this is not a physical-device or performance test.')
 
 
