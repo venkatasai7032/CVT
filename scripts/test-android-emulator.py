@@ -174,9 +174,10 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
             if has_thumb:
                 emit_thumb(report['thumbnail'])
         log = emu.run('logcat', '-d', '-v', 'brief', '-t', '10000', timeout=40)
+        engine = emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=40)
         crash = emu.run('logcat', '-b', 'crash', '-d', '-v', 'brief', '-t', '1000', timeout=40)
         groups = {
-            'Godot': [line for line in log.splitlines() if '/godot' in line.lower()],
+            'Godot': engine.splitlines(),
             'Crash': crash.splitlines(),
             'Process death or memory': [line for line in log.splitlines() if ('lowmemorykiller' in line.lower() or 'lmkd' in line.lower() or 'fatal signal' in line.lower() or ('org.vicepatrol.mobile' in line and ('died' in line or 'kill' in line.lower())))],
         }
@@ -213,6 +214,10 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     emu.run('shell', 'settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed')
     if emu.run('shell', 'settings', 'get', 'secure', 'immersive_mode_confirmations') != 'confirmed':
         raise RuntimeError('could not suppress emulator immersive-mode confirmation')
+    # Reduce software rendering cost on the CI-only emulator. Logs are cleared
+    # only after verifying the fixed emulator target; never clear a phone's logs.
+    emu.run('shell', 'wm', 'size', '1280x720')
+    emu.run('logcat', '-c')
     output.mkdir(parents=True, exist_ok=True)
     sha = hashlib.sha256(apk.read_bytes()).hexdigest()
     result = emu.run('install', '-r', str(apk), timeout=180)
