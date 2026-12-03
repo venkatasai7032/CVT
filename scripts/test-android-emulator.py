@@ -268,6 +268,35 @@ def find_multitouch_devices(events: str) -> list[dict]:
     return found
 
 
+def find_touch_viewports(dump: str, devices: list[dict]) -> list[dict]:
+    # Only read InputReader's own mapper metadata for already-discovered,
+    # safely named candidates. Never emit the raw dump: it may contain other
+    # device descriptors, system state, or account-sensitive data.
+    start = dump.find('Input Reader State')
+    if start < 0:
+        return []
+    dump = dump[start:]
+    end_reader = re.search(r'^[ \t]*NextTimeout:', dump, re.MULTILINE)
+    if end_reader:
+        dump = dump[:end_reader.start()]
+    headers = list(re.finditer(r'^[ \t]*Device \d+: ([^\r\n]+)$', dump, re.MULTILINE))
+    names = {d['name'] for d in devices if d['name'] != 'unknown'}
+    matches = []
+    for index, header in enumerate(headers):
+        name = header.group(1).strip()
+        if name not in names:
+            continue
+        end = headers[index + 1].start() if index + 1 < len(headers) else len(dump)
+        block = dump[header.end():end]
+        if not re.search(r'^[ \t]*Touch Input Mapper \(mode - [A-Za-z_]+\):', block, re.MULTILINE):
+            continue
+        viewport = re.search(r'^[ \t]*Viewport [A-Z_]+: displayId=(-?\d{1,10}),[^\r\n]*?orientation=(-?\d{1,3}),[^\r\n]*?isActive=\[([01])\]', block, re.MULTILINE)
+        if viewport:
+            matches.append({'name': name, 'display_id': int(viewport.group(1)),
+                            'orientation': int(viewport.group(2)), 'active': viewport.group(3) == '1'})
+    return matches
+
+
 def probe_emulator_multitouch(emu: Emulator) -> None:
     # Read capability metadata only; this does not inject multi-finger input.
     # Target/property check is repeated after adb root restarts the server.
@@ -286,6 +315,11 @@ def probe_emulator_multitouch(emu: Emulator) -> None:
             print(f"::notice::Input candidate {device['path']} name={device['name']} slot={ranges['ABS_MT_SLOT']} x={ranges['ABS_MT_POSITION_X']} y={ranges['ABS_MT_POSITION_Y']}")
         if len(devices) > 16:
             print('::notice::Additional input candidates omitted')
+        # Observe only InputReader's display metadata; no event injection.
+        mappings = find_touch_viewports(emu.run('shell', 'dumpsys', 'input', timeout=45), devices)
+        print(f'::notice::InputReader touch viewport observations: {len(mappings)} (not input-delivery proof)')
+        for mapping in mappings[:16]:
+            print(f"::notice::InputReader candidate {mapping['name']} display={mapping['display_id']} orientation={mapping['orientation']} active={mapping['active']}")
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         print('::warning::Disposable emulator input capability probe was unavailable')
 

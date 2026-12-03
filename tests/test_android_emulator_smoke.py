@@ -187,6 +187,39 @@ add device 2: /dev/input/event4
         self.assertEqual(smoke.find_multitouch_devices(text.replace('/dev/input/event3', '/dev/input/evil;')), [])
 
 
+    def test_viewport_parser_only_reports_known_mapper_metadata(self):
+        devices = [{'name': 'virtio_input_multi_touch_1'}, {'name': 'virtio_input_multi_touch_2'}]
+        dump = """Event Hub State:
+  Device 7: virtio_input_multi_touch_1
+    Viewport INTERNAL: displayId=88, orientation=3, isActive=[1]
+Input Reader State (Nums of device: 3):
+  Device 8: virtio_input_multi_touch_1
+    Touch Input Mapper (mode - DIRECT):
+      Viewport INTERNAL: displayId=0, uniqueId=private, port=0, orientation=1, logicalFrame=[0, 0, 1280, 720], isActive=[1]
+  Device 9: virtio_input_multi_touch_2
+    Touch Input Mapper (mode - DISABLED):
+      Viewport INTERNAL: displayId=-1, uniqueId=, port=<none>, orientation=0, isActive=[0]
+  Device 10: private device
+    Touch Input Mapper (mode - DIRECT):
+      Viewport INTERNAL: displayId=123, orientation=0, isActive=[1]
+"""
+        observations = smoke.find_touch_viewports(dump, devices)
+        self.assertEqual(observations, [
+            {'name': 'virtio_input_multi_touch_1', 'display_id': 0, 'orientation': 1, 'active': True},
+            {'name': 'virtio_input_multi_touch_2', 'display_id': -1, 'orientation': 0, 'active': False},
+        ])
+        self.assertNotIn('private', repr(observations))
+        self.assertEqual(smoke.find_touch_viewports(dump.replace('Input Reader State', 'different format'), devices), [])
+        self.assertEqual(smoke.find_touch_viewports(dump, []), [])
+        self.assertEqual(smoke.find_touch_viewports(dump.replace('Touch Input Mapper', 'unknown mapper'), devices), [])
+        after_reader = '''Input Reader State:
+  Device 2: virtio_input_multi_touch_1
+  NextTimeout: 0
+  Touch Input Mapper (mode - DIRECT):
+    Viewport INTERNAL: displayId=0, orientation=0, isActive=[1]
+'''
+        self.assertEqual(smoke.find_touch_viewports(after_reader, devices), [])
+
     def test_probe_checks_emulator_before_and_after_root(self):
         class Fake:
             def __init__(self): self.calls = []
@@ -201,7 +234,8 @@ add device 2: /dev/input/event4
             smoke.probe_emulator_multitouch(fake)
         self.assertIn('candidates: 0', output.getvalue())
         self.assertEqual(fake.calls, [('guard',), ('root',), ('wait-for-device',), ('guard',),
-                                      ('shell', 'id', '-u'), ('shell', 'getevent', '-lp')])
+                                      ('shell', 'id', '-u'), ('shell', 'getevent', '-lp'),
+                                      ('shell', 'dumpsys', 'input')])
 
     def test_probe_stops_on_guard_failure_or_unavailable_root(self):
         class Fake:
