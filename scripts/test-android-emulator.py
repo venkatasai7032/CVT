@@ -222,6 +222,18 @@ def wait_for_game_screen(emu: Emulator, path: Path, *, timeout: float = 150.0) -
         time.sleep(8)
 
 
+def wait_for_marker(emu: Emulator, marker: str, *, timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        emu.require_running()
+        log = emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30)
+        if marker in log:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f'Android input marker {marker} not observed before timeout')
+        time.sleep(2)
+
+
 def run_smoke(adb: str, apk: Path, output: Path) -> None:
     if not apk.is_file() or apk.stat().st_size == 0:
         raise RuntimeError('debug APK missing')
@@ -260,10 +272,21 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     resumed = emu.screenshot(output / '03-resume.png')
     if (before['width'], before['height']) != (resumed['width'], resumed['height']) or abs(before['mean'] - resumed['mean']) > 0.12:
         raise RuntimeError('second Back did not restore the expected game view')
+    # Single-finger injected touchscreen swipes, not simultaneous multi-touch
+    # and not a substitute for physical-device input, comfort or performance.
+    markers = ('VP_ANDROID_TOUCH_MOVED', 'VP_ANDROID_TOUCH_LOOKED')
+    old_log = emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30)
+    if any(marker in old_log for marker in markers):
+        raise RuntimeError('unexpected touch marker before injected swipe')
+    emu.run('shell', 'input', 'touchscreen', 'swipe', '160', '560', '160', '380', '2500', timeout=30)
+    wait_for_marker(emu, markers[0])
+    emu.run('shell', 'input', 'touchscreen', 'swipe', '900', '350', '1050', '350', '1500', timeout=30)
+    wait_for_marker(emu, markers[1])
+    emu.screenshot(output / '04-after-touch.png')
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:
         raise RuntimeError('Godot emitted runtime errors; see emulator diagnostics')
-    print(f'::notice::Emulator installed APK SHA-256 {sha}; landscape {before["width"]}x{before["height"]}; Back pause/resume screenshots passed coarse brightness checks.')
+    print(f'::notice::Emulator installed APK SHA-256 {sha}; landscape {before["width"]}x{before["height"]}; Back pause/resume screenshots and single-finger movement/look markers passed.')
     print('Android emulator smoke passed; this is not a physical-device or performance test.')
 
 

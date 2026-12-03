@@ -9,6 +9,8 @@ var controls: TouchControls
 var camera_pivot: Node3D
 var animation_player: AnimationPlayer
 var active_animation := ""
+# One non-sensitive marker per debug Android session, for emulator smoke tests.
+var _android_touch_move_reported := false
 
 func _ready() -> void:
 	var capsule := CapsuleShape3D.new()
@@ -85,4 +87,7 @@ func _physics_process(delta: float) -> void:
 	# Animate actual horizontal displacement rather than the requested motion.
 	var real_velocity := get_real_velocity()
 	var moving := Vector2(real_velocity.x, real_velocity.z).length() > 0.12
+	if not _android_touch_move_reported and OS.has_feature("android") and OS.is_debug_build() and moving and controls.movement.length() > 0.15:
+		_android_touch_move_reported = true
+		print("VP_ANDROID_TOUCH_MOVED")
 	_play_animation("correr" if moving and running else "andar" if moving else "parado")

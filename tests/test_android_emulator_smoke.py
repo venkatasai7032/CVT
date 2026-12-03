@@ -115,6 +115,29 @@ class EmulatorWaitTests(unittest.TestCase):
                 smoke.wait_for_game_screen(Fake(), Path('unused'), timeout=0.5)
 
 
+class TouchMarkerTests(unittest.TestCase):
+    def test_waits_for_marker_and_checks_liveness(self):
+        class Fake:
+            def __init__(self):
+                self.logs = iter(['ready only', 'VP_ANDROID_TOUCH_MOVED'])
+                self.checks = 0
+            def require_running(self): self.checks += 1
+            def run(self, *args, **kwargs): return next(self.logs)
+        fake = Fake()
+        with patch.object(smoke.time, 'sleep') as sleep:
+            smoke.wait_for_marker(fake, 'VP_ANDROID_TOUCH_MOVED')
+        self.assertEqual(fake.checks, 2)
+        sleep.assert_called_once_with(2)
+
+    def test_missing_marker_fails(self):
+        class Fake:
+            def require_running(self): pass
+            def run(self, *args, **kwargs): return 'no touch'
+        with patch.object(smoke.time, 'monotonic', side_effect=[10, 11]):
+            with self.assertRaisesRegex(RuntimeError, 'marker VP_ANDROID_TOUCH_LOOKED'):
+                smoke.wait_for_marker(Fake(), 'VP_ANDROID_TOUCH_LOOKED', timeout=0.5)
+
+
 class EmulatorGuardTests(unittest.TestCase):
     def test_fixed_emulator_target_for_all_commands(self):
         with patch.object(smoke.subprocess, 'run') as runner:

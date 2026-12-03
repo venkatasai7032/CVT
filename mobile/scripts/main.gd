@@ -13,6 +13,8 @@ var frame_monitor := FrameMonitor.new()
 var frame_monitor_enabled := false
 var frame_monitor_label: Label
 var frame_monitor_next_update := 0
+# One non-sensitive marker per debug Android session, for emulator smoke tests.
+var _android_touch_look_reported := false
 
 func _ready() -> void:
 	# Android Back is handled by the pause UI rather than quitting the app.
@@ -170,6 +172,9 @@ func _look(relative: Vector2) -> void:
 	pivot.rotate_y(-relative.x * settings.sensitivity())
 	var vertical := -1.0 if settings.invert_vertical else 1.0
 	arm.rotation.x = clampf(arm.rotation.x - relative.y * settings.sensitivity() * vertical, -1.05, 0.2)
+	if not _android_touch_look_reported and OS.has_feature("android") and OS.is_debug_build() and absf(relative.x) > 0.01:
+		_android_touch_look_reported = true
+		print("VP_ANDROID_TOUCH_LOOKED")
 
 func _process(delta: float) -> void:
 	if frame_monitor_enabled:
