@@ -147,10 +147,13 @@ jobs:
       - name: Start virtual display for Mesa host graphics
         run: |
           Xvfb :99 -screen 0 1280x720x24 +extension GLX -nolisten tcp > "$RUNNER_TEMP/emulator-xvfb.log" 2>&1 &
+          server_pid=$!
           for attempt in $(seq 1 20); do
-            if xdpyinfo -display :99 >/dev/null 2>&1; then exit 0; fi
+            if [[ -S /tmp/.X11-unix/X99 ]] && kill -0 "$server_pid" 2>/dev/null; then exit 0; fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
             sleep 1
           done
+          while IFS= read -r line; do echo "::error::Xvfb: $line"; done < "$RUNNER_TEMP/emulator-xvfb.log"
           echo '::error::Virtual display did not start'
           exit 1
       # Third-party action pinned to an immutable v2 commit. Emulator system
