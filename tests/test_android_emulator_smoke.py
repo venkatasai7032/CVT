@@ -75,6 +75,16 @@ class ScreenshotTests(unittest.TestCase):
         self.assertLess(smoke.summarize_png(png(dark=True))['mean'], smoke.summarize_png(png())['mean'] * 0.7)
 
 
+class GodotLogTests(unittest.TestCase):
+    def test_detects_runtime_errors_but_not_warnings(self):
+        log = ('I/godot: ready\nE/godot: WARNING: shader cache cold\n'
+               'E/godot: ERROR: shader failed\nE/godot: SCRIPT ERROR: bad call\n'
+               'E/godot: Parse Error: bad syntax\n')
+        errors = smoke.godot_error_lines(log)
+        self.assertEqual(len(errors), 3)
+        self.assertNotIn('WARNING', '\n'.join(errors))
+
+
 class EmulatorWaitTests(unittest.TestCase):
     def test_ignores_splash_until_post_draw_marker(self):
         class Fake:

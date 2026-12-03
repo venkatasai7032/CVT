@@ -5,6 +5,7 @@ import argparse
 import base64
 import hashlib
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -111,6 +112,12 @@ def summarize_png(png: bytes, *, thumbnail: bool = False) -> dict:
         header = struct.pack('>IIBBBBB', 160, 90, 8, 2, 0, 0, 0)
         report['thumbnail'] = PNG_MAGIC + chunk(b'IHDR', header) + chunk(b'IDAT', zlib.compress(b''.join(thumb_rows))) + chunk(b'IEND', b'')
     return report
+
+
+def godot_error_lines(log: str) -> list[str]:
+    # Android's log prefix may precede the engine message. Warnings are not
+    # errors, but Godot can log script/shader errors while remaining alive.
+    return [line for line in log.splitlines() if re.search(r'SCRIPT ERROR:|Parse Error:|\bERROR:', line)]
 
 
 class Emulator:
@@ -253,6 +260,9 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     resumed = emu.screenshot(output / '03-resume.png')
     if (before['width'], before['height']) != (resumed['width'], resumed['height']) or abs(before['mean'] - resumed['mean']) > 0.12:
         raise RuntimeError('second Back did not restore the expected game view')
+    errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
+    if errors:
+        raise RuntimeError('Godot emitted runtime errors; see emulator diagnostics')
     print(f'::notice::Emulator installed APK SHA-256 {sha}; landscape {before["width"]}x{before["height"]}; Back pause/resume screenshots passed coarse brightness checks.')
     print('Android emulator smoke passed; this is not a physical-device or performance test.')
 
