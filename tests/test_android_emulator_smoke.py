@@ -232,10 +232,32 @@ Input Reader State (Nums of device: 3):
         output = io.StringIO()
         with redirect_stdout(output):
             smoke.probe_emulator_multitouch(fake)
-        self.assertIn('candidates: 0', output.getvalue())
+        self.assertIn('candidates (0,', output.getvalue())
         self.assertEqual(fake.calls, [('guard',), ('root',), ('wait-for-device',), ('guard',),
                                       ('shell', 'id', '-u'), ('shell', 'getevent', '-lp'),
                                       ('shell', 'dumpsys', 'input')])
+
+    def test_probe_bounds_ci_annotations_and_never_prints_raw_dump(self):
+        devices = [{'path': f'/dev/input/event{i}', 'name': f'touch_{i}',
+                    'ranges': {'ABS_MT_SLOT': [0, 10], 'ABS_MT_POSITION_X': [0, 32767],
+                               'ABS_MT_POSITION_Y': [0, 32767]}} for i in range(20)]
+        mappings = [{'name': f'touch_{i}', 'display_id': i, 'orientation': 0, 'active': True}
+                    for i in range(20)]
+        class Fake:
+            def require_emulator(self): pass
+            def run(self, *args, **kwargs):
+                return '0' if args == ('shell', 'id', '-u') else 'private dump content'
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(smoke, 'find_multitouch_devices', return_value=devices), \
+                patch.object(smoke, 'find_touch_viewports', return_value=mappings):
+            smoke.probe_emulator_multitouch(Fake())
+        lines = output.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn('candidates (20,', lines[0])
+        self.assertIn('observations (20,', lines[1])
+        self.assertIn('touch_15', lines[0])
+        self.assertNotIn('touch_16', output.getvalue())
+        self.assertNotIn('private dump content', output.getvalue())
 
     def test_probe_stops_on_guard_failure_or_unavailable_root(self):
         class Fake:

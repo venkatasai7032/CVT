@@ -309,17 +309,18 @@ def probe_emulator_multitouch(emu: Emulator) -> None:
             print('::notice::Disposable emulator input probe: adb root unavailable')
             return
         devices = find_multitouch_devices(emu.run('shell', 'getevent', '-lp', timeout=45))
-        print(f'::notice::Disposable emulator protocol-B candidates: {len(devices)} (capabilities only; active display not identified)')
-        for device in devices[:16]:
-            ranges = device['ranges']
-            print(f"::notice::Input candidate {device['path']} name={device['name']} slot={ranges['ABS_MT_SLOT']} x={ranges['ABS_MT_POSITION_X']} y={ranges['ABS_MT_POSITION_Y']}")
-        if len(devices) > 16:
-            print('::notice::Additional input candidates omitted')
+        # CI limits annotations per step. Summarize rather than consume one
+        # per device, or later viewport results can disappear from the UI.
+        candidates = '; '.join(
+            f"{d['path']} {d['name']} slot={d['ranges']['ABS_MT_SLOT']} x={d['ranges']['ABS_MT_POSITION_X']} y={d['ranges']['ABS_MT_POSITION_Y']}"
+            for d in devices[:16])
+        print(f'::notice::Disposable emulator protocol-B candidates ({len(devices)}, up to 16 shown): {candidates or "none"}')
         # Observe only InputReader's display metadata; no event injection.
         mappings = find_touch_viewports(emu.run('shell', 'dumpsys', 'input', timeout=45), devices)
-        print(f'::notice::InputReader touch viewport observations: {len(mappings)} (not input-delivery proof)')
-        for mapping in mappings[:16]:
-            print(f"::notice::InputReader candidate {mapping['name']} display={mapping['display_id']} orientation={mapping['orientation']} active={mapping['active']}")
+        viewports = '; '.join(
+            f"{m['name']} display={m['display_id']} orientation={m['orientation']} active={m['active']}"
+            for m in mappings[:16])
+        print(f'::notice::InputReader touch viewport observations ({len(mappings)}, up to 16 shown; not input-delivery proof): {viewports or "none"}')
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         print('::warning::Disposable emulator input capability probe was unavailable')
 
