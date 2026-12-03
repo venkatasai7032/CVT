@@ -193,17 +193,25 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
         print('::warning::Emulator failure diagnostics unavailable')
 
 
-def wait_for_game_screen(emu: Emulator, path: Path, *, timeout: float = 120.0) -> dict:
-    # Software-emulated 3D initialization can take longer than the activity
-    # launch. This waits for nonuniform world output, not a performance target.
+def wait_for_game_screen(emu: Emulator, path: Path, *, timeout: float = 150.0) -> dict:
+    # A nonuniform splash screen is not the game. Wait for the debug app's
+    # post-draw marker, then allow a frame to reach the emulator screenshot.
     deadline = time.monotonic() + timeout
+    marker_seen = False
     while True:
-        report = emu.screenshot(path)
         emu.require_running()
-        if report['width'] > report['height'] and report['colors'] >= 8:
-            return report
+        engine = emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30)
+        if 'VP_ANDROID_RENDER_READY' in engine:
+            marker_seen = True
+            time.sleep(3)
+            report = emu.screenshot(path)
+            emu.require_running()
+            if report['width'] > report['height'] and report['colors'] >= 8:
+                return report
         if time.monotonic() >= deadline:
-            raise RuntimeError('game screenshot remained non-landscape or nearly uniform after bounded wait')
+            emu.screenshot(path)
+            state = 'nonuniform landscape view' if marker_seen else 'Android post-draw readiness marker'
+            raise RuntimeError(f'game did not produce {state} before bounded timeout')
         time.sleep(8)
 
 

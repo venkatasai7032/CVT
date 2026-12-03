@@ -29,6 +29,14 @@ func _ready() -> void:
 	_setup_ui()
 	player.camera_pivot = pivot
 	player.controls = controls
+	if OS.has_feature("android") and OS.is_debug_build():
+		call_deferred("_mark_android_render_ready")
+
+# CI uses this only as a readiness signal, not proof of presentation, correct
+# graphics, or device performance. Release builds never emit it.
+func _mark_android_render_ready() -> void:
+	await RenderingServer.frame_post_draw
+	print("VP_ANDROID_RENDER_READY")
 
 func _setup_environment() -> void:
 	var world := WorldEnvironment.new()

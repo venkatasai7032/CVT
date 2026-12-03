@@ -76,26 +76,32 @@ class ScreenshotTests(unittest.TestCase):
 
 
 class EmulatorWaitTests(unittest.TestCase):
-    def test_waits_for_nonuniform_scene(self):
+    def test_ignores_splash_until_post_draw_marker(self):
         class Fake:
             def __init__(self):
-                self.screens = iter([{'width': 1920, 'height': 1080, 'colors': 1}, {'width': 1920, 'height': 1080, 'colors': 20}])
+                self.logs = iter(['Godot splash', 'VP_ANDROID_RENDER_READY'])
                 self.running_checks = 0
-            def screenshot(self, _path): return next(self.screens)
+                self.screenshots = 0
+            def run(self, *args, **kwargs): return next(self.logs)
+            def screenshot(self, _path):
+                self.screenshots += 1
+                return {'width': 1920, 'height': 1080, 'colors': 20}
             def require_running(self): self.running_checks += 1
         fake = Fake()
         with patch.object(smoke.time, 'sleep') as sleep:
             report = smoke.wait_for_game_screen(fake, Path('unused'), timeout=30)
         self.assertEqual(report['colors'], 20)
-        self.assertEqual(fake.running_checks, 2)
-        sleep.assert_called_once_with(8)
+        self.assertEqual(fake.screenshots, 1)
+        self.assertEqual(fake.running_checks, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [8, 3])
 
-    def test_stops_after_deadline(self):
+    def test_stops_after_deadline_without_marker(self):
         class Fake:
-            def screenshot(self, _path): return {'width': 1920, 'height': 1080, 'colors': 1}
+            def run(self, *args, **kwargs): return 'Godot splash'
+            def screenshot(self, _path): return {'width': 1920, 'height': 1080, 'colors': 32}
             def require_running(self): pass
-        with patch.object(smoke.time, 'monotonic', side_effect=[10, 11]), patch.dict(smoke.os.environ, {'VP_EMULATOR_EMIT_THUMB': '0'}):
-            with self.assertRaisesRegex(RuntimeError, 'bounded wait'):
+        with patch.object(smoke.time, 'monotonic', side_effect=[10, 11]):
+            with self.assertRaisesRegex(RuntimeError, 'post-draw readiness marker'):
                 smoke.wait_for_game_screen(Fake(), Path('unused'), timeout=0.5)
 
 
