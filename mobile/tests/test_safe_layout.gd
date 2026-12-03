@@ -149,6 +149,31 @@ func run_test() -> void:
 	await process_frame
 	panel_rect = game.pause_ui.panel.get_global_rect()
 	check(panel_rect.get_center().distance_to(bounds.get_center()) < 0.1, "panel remains centered after size change")
+	# Model a screen-transform change with no resize or safe-rect change while
+	# paused. The saved prior transform represents the old window geometry.
+	# A release delivered before the next frame must not activate an old press.
+	var transform_button := game.pause_ui.invert_toggle
+	var transform_point := transform_button.get_global_rect().get_center()
+	var old_invert := game.settings.invert_vertical
+	send_touch(70, transform_point, true)
+	check(transform_button.touch_index == 70, "paused transform test captures touch")
+	var stale_transform := root.get_screen_transform()
+	stale_transform.origin += Vector2(5, 0)
+	game.controls._screen_transform = stale_transform
+	send_touch(70, transform_point, false)
+	check(game.settings.invert_vertical == old_invert and transform_button.touch_index == -1, "paused transform change before release cancels activation")
+	check(game.controls._screen_transform == root.get_screen_transform(), "paused input refreshes stored screen transform")
+	# The no-input path also clears a held button on the next paused frame.
+	send_touch(71, transform_point, true)
+	check(transform_button.touch_index == 71, "fresh paused touch captured")
+	game.controls._screen_transform = stale_transform
+	await process_frame
+	await process_frame
+	check(transform_button.touch_index == -1 and game.controls._screen_transform == root.get_screen_transform(), "paused frame proactively cancels stale transform touch")
+	send_touch(71, transform_point, false)
+	check(game.settings.invert_vertical == old_invert, "proactively canceled touch cannot toggle")
+	press_touch(72, transform_point)
+	check(game.settings.invert_vertical != old_invert, "new touch works after paused transform refresh")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
 	if failures == 0:
 		print("VP_TEST_PASS:test_safe_layout.gd")

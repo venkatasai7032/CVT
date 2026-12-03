@@ -108,6 +108,17 @@ func _toggle_pause() -> void:
 	else:
 		pause_game()
 
+# Gameplay controls stop processing when paused, but the window's canvas-to-
+# screen transform may still change without a logical viewport resize. Refresh
+# before GUI dispatch, so a release cannot activate a stale button press.
+func _input(_event: InputEvent) -> void:
+	if get_tree().paused and touch_controls:
+		touch_controls._check_screen_transform()
+
+func _process(_delta: float) -> void:
+	if get_tree().paused and touch_controls:
+		touch_controls._check_screen_transform()
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		_toggle_pause()
