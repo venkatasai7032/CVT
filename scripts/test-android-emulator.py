@@ -356,7 +356,7 @@ def exercise_emulator_multitouch(emu: Emulator, dex: Path) -> None:
         emu.require_running()
         result = emu.run('shell', 'env', f'CLASSPATH={remote}', 'app_process', '/system/bin',
                          'VicePatrolMultitouch', timeout=45)
-        if 'VP_MULTI_TOUCH_INJECTION_COMPLETE' not in result:
+        if 'VP_MULTI_TOUCH_INJECTION_COMPLETE' not in result.splitlines():
             error = re.search(r'\bVP_MULTI_TOUCH_FAILURE_[A-Za-z0-9_]{1,64}\b', result)
             raise RuntimeError('multi-touch injector did not complete' + (': ' + error.group(0) if error else ''))
         wait_for_marker(emu, marker, timeout=30)

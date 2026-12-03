@@ -337,6 +337,27 @@ class FrameworkMultitouchTests(unittest.TestCase):
             self.assertFalse(any(call[:2] == ('shell', 'env') for call in fake.calls))
             self.assertIn(('shell', 'rm', '-f', '/data/local/tmp/vice-patrol-ci-multitouch.dex'), fake.calls)
 
+    def test_missing_game_marker_or_exact_completion_fails_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dex = Path(temp) / 'fixture.dex'
+            dex.write_bytes(b'fixture')
+            fake = self.Fake()
+            with patch.object(smoke, 'wait_for_marker', side_effect=RuntimeError('marker missing')):
+                with self.assertRaisesRegex(RuntimeError, 'marker missing'):
+                    smoke.exercise_emulator_multitouch(fake, dex)
+            self.assertIn(('shell', 'rm', '-f', '/data/local/tmp/vice-patrol-ci-multitouch.dex'), fake.calls)
+            fake = self.Fake(result='NOT_VP_MULTI_TOUCH_INJECTION_COMPLETE')
+            with self.assertRaisesRegex(RuntimeError, 'injector did not complete'):
+                smoke.exercise_emulator_multitouch(fake, dex)
+            self.assertIn(('shell', 'rm', '-f', '/data/local/tmp/vice-patrol-ci-multitouch.dex'), fake.calls)
+
+    def test_missing_dex_never_contacts_device(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fake = self.Fake()
+            with self.assertRaisesRegex(RuntimeError, 'DEX missing'):
+                smoke.exercise_emulator_multitouch(fake, Path(temp) / 'missing.dex')
+            self.assertEqual(fake.calls, [])
+
     def test_bad_injector_output_does_not_count_as_success(self):
         with tempfile.TemporaryDirectory() as temp:
             dex = Path(temp) / 'fixture.dex'
