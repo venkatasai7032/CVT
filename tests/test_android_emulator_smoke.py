@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Synthetic PNG and fake-ADB tests; these do not run an emulator."""
+from contextlib import redirect_stdout
 import importlib.util
+import io
 import struct
 import tempfile
 import unittest
@@ -194,7 +196,10 @@ add device 2: /dev/input/event4
                 return {'root': 'restarting adbd as root', 'wait-for-device': '',
                         'id': '0', 'getevent': ''}.get(args[0] if args[0] != 'shell' else args[1], '')
         fake = Fake()
-        smoke.probe_emulator_multitouch(fake)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            smoke.probe_emulator_multitouch(fake)
+        self.assertIn('candidates: 0', output.getvalue())
         self.assertEqual(fake.calls, [('guard',), ('root',), ('wait-for-device',), ('guard',),
                                       ('shell', 'id', '-u'), ('shell', 'getevent', '-lp')])
 
@@ -211,10 +216,16 @@ add device 2: /dev/input/event4
                 return self.uid if args == ('shell', 'id', '-u') else ''
         for failing_guard, expected in [(1, [('guard',)]), (2, [('guard',), ('root',), ('wait-for-device',), ('guard',)])]:
             fake = Fake(fail_guard=failing_guard)
-            smoke.probe_emulator_multitouch(fake)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                smoke.probe_emulator_multitouch(fake)
+            self.assertIn('probe was unavailable', output.getvalue())
             self.assertEqual(fake.calls, expected)
         fake = Fake(uid='2000')
-        smoke.probe_emulator_multitouch(fake)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            smoke.probe_emulator_multitouch(fake)
+        self.assertIn('adb root unavailable', output.getvalue())
         self.assertNotIn(('shell', 'getevent', '-lp'), fake.calls)
 
 
