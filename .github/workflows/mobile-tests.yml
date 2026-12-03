@@ -13,6 +13,8 @@ on:
       - 'tests/test_godot_download_verification.py'
       - 'scripts/test-export-pack.sh'
       - 'scripts/check-exported-pack.gd'
+      - 'scripts/check-render.gd'
+      - 'scripts/test-desktop-render.sh'
       - 'scripts/check-android-device.py'
       - 'tests/test_android_device_check.py'
       - 'scripts/inspect-android-apk.py'
@@ -36,6 +38,8 @@ on:
       - 'tests/test_godot_download_verification.py'
       - 'scripts/test-export-pack.sh'
       - 'scripts/check-exported-pack.gd'
+      - 'scripts/check-render.gd'
+      - 'scripts/test-desktop-render.sh'
       - 'scripts/check-android-device.py'
       - 'tests/test_android_device_check.py'
       - 'scripts/inspect-android-apk.py'
@@ -85,3 +89,15 @@ jobs:
         env:
           GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
         run: ./scripts/ci-run-annotated.sh ./scripts/test-export-pack.sh
+      - name: Desktop software-render smoke
+        env:
+          GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
+          VP_RENDER_SCREENSHOT: ${{ runner.temp }}/vice-patrol-desktop-software.png
+        run: ./scripts/ci-run-annotated.sh ./scripts/test-desktop-render.sh
+      - name: Upload desktop smoke screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: vice-patrol-desktop-software-smoke
+          path: ${{ runner.temp }}/vice-patrol-desktop-software.png
+          if-no-files-found: error
+          retention-days: 7
