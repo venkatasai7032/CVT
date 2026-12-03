@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#151921" />
+    <title>VICE PATROL — The Getaway</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="game"></div>
+      <div class="vignette"></div>
+      <header class="topbar">
+        <div class="brand"><span class="brand-icon">✦</span><span>VICE<br><b>PATROL</b></span><small>THE GETAWAY</small></div>
+        <div class="district"><span class="live-dot"></span> SOUTH BEACH <span class="separator">/</span> 08:42 PM</div>
+        <div class="top-right"><span>OFFICER ON DUTY</span><div class="rank">VP <b>01</b></div></div>
+      </header>
+      <main id="hud" class="hud hidden">
+        <div class="mission"><div class="eyebrow"><span class="pink-dot"></span> ACTIVE DISPATCH <span class="mission-number">01 / 01</span></div><h2>JEWELRY HEIST</h2><p>Catch the thief before he escapes.</p><div class="mission-line"></div><div class="objective"><span>◎</span><div><small>YOUR OBJECTIVE</small><strong id="objectiveText">Pursue the suspect</strong></div></div></div>
+        <div class="timer"><span>DISPATCH TIMER</span><strong id="timer">01:15</strong><div class="timer-bar"><i id="timerBar"></i></div></div>
+        <div class="bottom-left"><div class="map-wrap"><canvas id="minimap" width="180" height="180"></canvas><div class="map-north">N</div></div><div class="map-label"><strong>OCEAN DRIVE</strong><span>SOUTH BEACH</span></div></div>
+        <div class="status"><div><span>VALUE AT RISK</span><strong id="lootValue">$50,000</strong><i></i></div><div><span>SUSPECT</span><strong id="distance">-- <small>m</small></strong><i class="pink"></i></div></div>
+        <div class="controls"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> MOVE</span><span><kbd>SHIFT</kbd> SPRINT</span><span><kbd>SPACE</kbd> ARREST / BRAKE</span><span><kbd>E</kbd> ENTER / EXIT CAR</span><span><kbd>P</kbd> PAUSE</span><span><kbd>V</kbd> SIREN</span></div><div id="getawayStatus" class="getaway-status hidden"><span>GETAWAY CAR</span><div><i id="getawayHealth"></i></div><small>RAM TO DISABLE</small></div><div id="speedometer" class="speedometer hidden"><span>PATROL CAR</span><strong id="speedValue">0</strong><small>UNITS / SEC</small><small id="sirenState">SIREN OFF</small></div>
+        <div id="prompt" class="prompt hidden">PRESS <kbd>SPACE</kbd> TO ARREST</div>
+      </main>
+      <div id="intro" class="overlay"><div class="intro-content"><div class="dispatch"><span></span> INCOMING DISPATCH <b>● LIVE</b></div><div class="overline">A VICE PATROL STORY</div><h1>THE CITY<br><em>NEVER SLEEPS.</em></h1><p id="brief">A robbery at Ocean Jewels. The thief is on the run, and you're the closest officer.</p><div class="case-heading">SELECT DISPATCH <span id="caseStats">0 CASES CLOSED</span></div><div id="casePicker" class="case-picker" role="group" aria-label="Select dispatch"></div><div class="intro-meta"><div><small>LOCATION</small><strong id="caseLocation">Ocean Jewels</strong></div><div><small>PROTECT</small><strong id="caseLoot">JEWELRY · $50,000</strong></div></div><div class="intro-actions"><button id="start">ACCEPT DISPATCH <span>↗</span></button><button id="explore" class="secondary">EXPLORE THE CITY <span>↗</span></button></div><div class="intro-help">WASD TO MOVE <i>·</i> SHIFT TO SPRINT <i>·</i> SPACE ARREST / BRAKE <i>·</i> E ENTER / EXIT CAR <i>·</i> P PAUSE <i>·</i> V SIREN <i>·</i> ESC MENU</div></div><div class="intro-side"><span>01</span><div></div><small>THE GETAWAY</small></div></div>
+      <div id="pause" class="overlay result hidden"><div class="result-card"><div class="overline">DISPATCH ON HOLD</div><h1>PAUSED.</h1><p>Take a breath, officer. The city can wait.</p><button id="resume">RESUME <span>↗</span></button><button id="pauseMenu" class="menu-button">MAIN MENU <span>↗</span></button></div></div>
+      <div id="result" class="overlay result hidden"><div class="result-card"><div class="overline" id="resultTag">MISSION COMPLETE</div><h1 id="resultTitle">BUSTED.</h1><p id="resultText">The suspect is in custody. Nice work, officer.</p><button id="restart">PLAY AGAIN <span>↗</span></button><button id="resultMenu" class="menu-button">MAIN MENU <span>↗</span></button></div></div>
+      <div class="mobile-note">For the best experience, play with a keyboard.</div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,92 @@
+# Manual, unsigned-for-release development build. It never publishes to a store.
+name: Android debug APK
+on:
+  workflow_dispatch:
+  # Only this session's explicitly approved branch may start the public CI
+  # build on push. Manual dispatch needs the workflow on the default branch.
+  push:
+    branches:
+      - 'arena/65663cd0-cvt'
+    paths:
+      - 'mobile/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - '.github/workflows/android-debug.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android-debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Test Godot archive checksum verification
+        run: python3 tests/test_godot_download_verification.py
+      - name: Test Android toolchain diagnostic
+        run: python3 tests/test_android_toolchain.py
+      - name: Test Android device diagnostic
+        run: python3 tests/test_android_device_check.py
+      - name: Test APK structural inspector
+        run: python3 tests/test_android_apk_structure.py
+      - name: Test APK verification wiring
+        run: ./tests/test-android-apk-verification.sh
+      - name: Install Android packages
+        run: sdkmanager 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0'
+      - name: Download Godot editor and Android template
+        run: |
+          curl --retry 3 -fsSL https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip -o "$RUNNER_TEMP/godot.zip"
+          python3 scripts/verify-godot-download.py editor "$RUNNER_TEMP/godot.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v4.4.1-stable_linux.x86_64"
+          curl --retry 3 -fsSL https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz -o "$RUNNER_TEMP/templates.tpz"
+          python3 scripts/verify-godot-download.py templates "$RUNNER_TEMP/templates.tpz"
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.4.1.stable"
+          unzip -j "$RUNNER_TEMP/templates.tpz" 'templates/android_debug.apk' 'templates/version.txt' -d "$HOME/.local/share/godot/export_templates/4.4.1.stable"
+      - name: Import, test and configure editor
+        env:
+          GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
+        run: |
+          ./scripts/test-mobile.sh
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          path = pathlib.Path.home() / '.config/godot/editor_settings-4.4.tres'
+          text = path.read_text()
+          for setting, value in [('java_sdk_path', os.environ['JAVA_HOME']), ('android_sdk_path', os.environ['ANDROID_HOME'])]:
+              line = f'export/android/{setting} = {json.dumps(value)}'
+              pattern = rf'^export/android/{setting} = .*'
+              if re.search(pattern, text, re.MULTILINE):
+                  text = re.sub(pattern, lambda _: line, text, count=1, flags=re.MULTILINE)
+              else:
+                  text += '\n' + line + '\n'
+          path.write_text(text)
+          PY
+      - name: Verify isolated Android resource pack
+        env:
+          GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
+        run: ./scripts/test-export-pack.sh
+      - name: Create disposable debug signing key
+        run: |
+          password="$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/vice-patrol-debug.keystore" -storepass "$password" -keypass "$password" -alias vpdebug -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=Vice Patrol Debug,O=Local Development,C=US'
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$RUNNER_TEMP/vice-patrol-debug.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=vpdebug" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=$password" >> "$GITHUB_ENV"
+      - name: Export debug APK
+        env:
+          GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
+        run: ./scripts/export-android-debug.sh
+      - name: Upload development APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: vice-patrol-android-debug
+          path: mobile/export/vice-patrol-debug.apk
+          if-no-files-found: error
+          retention-days: 7
