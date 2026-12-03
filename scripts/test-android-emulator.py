@@ -176,13 +176,18 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
         log = emu.run('logcat', '-d', '-v', 'brief', '-t', '10000', timeout=40)
         engine = emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=40)
         crash = emu.run('logcat', '-b', 'crash', '-d', '-v', 'brief', '-t', '1000', timeout=40)
+        engine_lines = engine.splitlines()
+        crash_lines = crash.splitlines()
         groups = {
-            'Godot': engine.splitlines(),
-            'Crash': crash.splitlines(),
-            'Process death or memory': [line for line in log.splitlines() if ('lowmemorykiller' in line.lower() or 'lmkd' in line.lower() or 'fatal signal' in line.lower() or ('org.vicepatrol.mobile' in line and ('died' in line or 'kill' in line.lower())))],
+            'Godot first': engine_lines[:15],
+            'Godot last': engine_lines[-15:],
+            # Tombstones can have hundreds of frames; the beginning contains
+            # the signal, abort message, and most useful native backtrace.
+            'Crash first': crash_lines[:24],
+            'Process death or memory': [line for line in log.splitlines() if ('lowmemorykiller' in line.lower() or 'lmkd' in line.lower() or 'fatal signal' in line.lower() or ('org.vicepatrol.mobile' in line and ('died' in line or 'kill' in line.lower())))][-15:],
         }
         for label, lines in groups.items():
-            safe = ' | '.join(''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')[:280] for line in lines[-15:])
+            safe = ' | '.join(''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')[:280] for line in lines)
             print(f'::notice::Emulator-only {label}: {safe[:6000] or "no matching entries"}')
     except (RuntimeError, OSError, ValueError, zlib.error, subprocess.TimeoutExpired):
         print('::warning::Emulator failure diagnostics unavailable')
