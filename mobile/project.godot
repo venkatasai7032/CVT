@@ -3,6 +3,7 @@ config_version=5
 
 [application]
 config/name="Vice Patrol"
+config/icon="res://assets/branding/app-icon.png"
 config/quit_on_go_back=false
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")

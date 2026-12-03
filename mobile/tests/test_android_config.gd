@@ -12,6 +12,13 @@ func _initialize() -> void:
 	check(ProjectSettings.get_setting("display/window/handheld/orientation", -1) == DisplayServer.SCREEN_SENSOR_LANDSCAPE, "sensor-landscape orientation")
 	check(not ProjectSettings.get_setting("application/config/quit_on_go_back", true), "Android Back does not automatically quit")
 	check(not ProjectSettings.get_setting("input_devices/pointing/emulate_mouse_from_touch", true), "direct multi-touch GUI does not emulate mouse")
+	var icon_path: String = ProjectSettings.get_setting("application/config/icon", "")
+	check(icon_path == "res://assets/branding/app-icon.png", "application icon is configured")
+	var icon := Image.new()
+	var icon_result := icon.load(icon_path) if not icon_path.is_empty() else ERR_FILE_NOT_FOUND
+	check(icon_result == OK, "application icon source decodes for Android exporter")
+	if icon_result == OK:
+		check(icon.get_width() >= 512 and icon.get_width() == icon.get_height(), "application icon is square and at least 512 pixels")
 	var presets := ConfigFile.new()
 	var result := presets.load("res://export_presets.cfg")
 	check(result == OK, "export preset loads")
