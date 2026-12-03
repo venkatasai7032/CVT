@@ -6,6 +6,8 @@ on:
       - 'scripts/test-mobile.sh'
       - 'scripts/godot-log-check.sh'
       - 'scripts/ci-run-annotated.sh'
+      - 'scripts/ci-report-export.py'
+      - 'tests/test_ci_export_report.py'
       - 'tests/test-ci-annotations.sh'
       - 'scripts/verify-godot-download.py'
       - 'tests/test_godot_download_verification.py'
@@ -27,6 +29,8 @@ on:
       - 'scripts/test-mobile.sh'
       - 'scripts/godot-log-check.sh'
       - 'scripts/ci-run-annotated.sh'
+      - 'scripts/ci-report-export.py'
+      - 'tests/test_ci_export_report.py'
       - 'tests/test-ci-annotations.sh'
       - 'scripts/verify-godot-download.py'
       - 'tests/test_godot_download_verification.py'
@@ -53,6 +57,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Test export diagnostic redaction
+        run: python3 tests/test_ci_export_report.py
       - name: Test failure annotation wiring
         run: ./tests/test-ci-annotations.sh
       - name: Test Godot archive checksum verification

@@ -35,6 +35,8 @@ jobs:
           test -x "$ANDROID_HOME/platform-tools/adb" || { echo '::error::Android SDK platform-tools missing'; exit 1; }
           test -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" || { echo '::error::Android SDK build-tools 34.0.0 missing'; exit 1; }
           test -d "$ANDROID_HOME/platforms/android-34" || { echo '::error::Android platform 34 missing'; exit 1; }
+      - name: Test export diagnostic redaction
+        run: python3 tests/test_ci_export_report.py
       - name: Test failure annotation wiring
         run: ./tests/test-ci-annotations.sh
       - name: Test Godot archive checksum verification
@@ -90,7 +92,12 @@ jobs:
       - name: Export debug APK
         env:
           GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
-        run: ./scripts/export-android-debug.sh
+        run: |
+          set -o pipefail
+          if ! ./scripts/export-android-debug.sh 2>&1 | tee "$RUNNER_TEMP/vp-export.log"; then
+            python3 scripts/ci-report-export.py "$RUNNER_TEMP/vp-export.log"
+            exit 1
+          fi
       - name: Upload development APK
         uses: actions/upload-artifact@v4
         with:

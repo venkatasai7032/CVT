@@ -39,7 +39,7 @@ After an APK has been built and installed separately, `python3 scripts/check-and
 
 Both GitHub workflows verify downloaded Godot 4.4.1 Linux editor and, where used, export-template archive SHA-512 checksums before extraction. Pinned values come from [Godot's release metadata at commit 44b518](https://github.com/godotengine/godot-builds/blob/44b5181900f33ce00cce68c04e509f730f32c3b9/releases/godot-4.4.1-stable.json). To check archives manually on Linux, run `python3 scripts/verify-godot-download.py editor /path/to/editor.zip` and `python3 scripts/verify-godot-download.py templates /path/to/templates.tpz` before extracting them. This checks equality to pinned metadata, not a separate publisher signature or the safety of all other build dependencies. The official binaries/templates could not be downloaded in this sandbox and the verifier has only synthetic-file tests here.
 
-The headless GitHub Actions workflow is configured but has not been run. A separate manual `Android debug APK` workflow attempts a debug export and uploads a short-lived artifact, using a disposable key; it too is unverified and never publishes a release. Neither substitutes for a phone test.
+The headless GitHub Actions workflow passed on the official Godot 4.4.1 editor in run `47096284135`. The separate `Android debug APK` workflow attempts a debug export and uploads a short-lived artifact using a disposable key; run `47096284146` failed during export before upload. It never publishes a release. Neither substitutes for a phone test.
 
 ## Optional APK structure inspection
 
