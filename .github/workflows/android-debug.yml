@@ -147,6 +147,9 @@ jobs:
       # Third-party action pinned to an immutable v2 commit. Emulator system
       # image and tools are downloaded by Android SDK tooling on the runner.
       - name: Run Android emulator smoke
+        env:
+          # Public, low-resolution disposable-emulator diagnostic only.
+          VP_EMULATOR_EMIT_THUMB: '1'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 34

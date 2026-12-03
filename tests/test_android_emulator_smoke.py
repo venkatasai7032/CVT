@@ -65,6 +65,12 @@ class ScreenshotTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 smoke.summarize_png(bad)
 
+    def test_optional_thumbnail_is_bounded_png(self):
+        image = smoke.summarize_png(png(), thumbnail=True)['thumbnail']
+        self.assertTrue(image.startswith(smoke.PNG_MAGIC))
+        self.assertEqual(struct.unpack_from('>II', image, 16), (160, 90))
+        self.assertLess(len(image), 21000)
+
     def test_brightness_difference(self):
         self.assertLess(smoke.summarize_png(png(dark=True))['mean'], smoke.summarize_png(png())['mean'] * 0.7)
 

@@ -2,7 +2,9 @@
 """Smoke-test the debug APK on the disposable CI emulator only, not a phone."""
 from __future__ import annotations
 import argparse
+import base64
 import hashlib
+import os
 import struct
 import subprocess
 import sys
@@ -15,7 +17,7 @@ PACKAGE = 'org.vicepatrol.mobile'
 PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
 
 
-def summarize_png(png: bytes) -> dict:
+def summarize_png(png: bytes, *, thumbnail: bool = False) -> dict:
     """Read Android's 8-bit RGB/RGBA screencap and sample its center.
 
     Checks chunk CRCs and bounds; no external Python image library is needed.
@@ -60,6 +62,8 @@ def summarize_png(png: bytes) -> dict:
     prev = bytearray(stride)
     colors = set()
     total, count = 0, 0
+    thumb_rows = []
+    thumb_y = {y * height // 90 for y in range(90)} if thumbnail else set()
     for y in range(height):
         start = y * (stride + 1)
         mode = raw[start]
@@ -90,10 +94,23 @@ def summarize_png(png: bytes) -> dict:
                 total += r + g + b
                 count += 1
                 colors.add((r // 8, g // 8, b // 8))
+        if y in thumb_y:
+            tiny = bytearray([0])
+            for tx in range(160):
+                sx = tx * width // 160
+                # 4-bit color quantization keeps CI annotations small.
+                tiny.extend((v & 0xf0) for v in row[sx*bpp:sx*bpp+3])
+            thumb_rows.append(bytes(tiny))
         prev = row
     if not count:
         raise ValueError('empty screenshot sample')
-    return {'width': width, 'height': height, 'mean': total / (count * 3 * 255), 'colors': len(colors)}
+    report = {'width': width, 'height': height, 'mean': total / (count * 3 * 255), 'colors': len(colors)}
+    if thumbnail:
+        def chunk(kind: bytes, payload: bytes) -> bytes:
+            return struct.pack('>I', len(payload)) + kind + payload + struct.pack('>I', zlib.crc32(kind + payload) & 0xffffffff)
+        header = struct.pack('>IIBBBBB', 160, 90, 8, 2, 0, 0, 0)
+        report['thumbnail'] = PNG_MAGIC + chunk(b'IHDR', header) + chunk(b'IDAT', zlib.compress(b''.join(thumb_rows))) + chunk(b'IEND', b'')
+    return report
 
 
 class Emulator:
@@ -124,10 +141,19 @@ class Emulator:
                 print(f'::notice::Emulator current focus: {safe[:220]}')
             raise RuntimeError('game window is not in focus')
 
-    def screenshot(self, path: Path) -> dict:
+    def screenshot(self, path: Path, *, emit_thumbnail: bool = False) -> dict:
         png = self.run('exec-out', 'screencap', '-p', binary=True)
-        report = summarize_png(png)
+        report = summarize_png(png, thumbnail=emit_thumbnail)
         path.write_bytes(png)
+        print('::notice::Emulator screenshot %dx%d, center colors %d, mean %.3f' % (report['width'], report['height'], report['colors'], report['mean']))
+        if emit_thumbnail:
+            encoded = base64.b64encode(report.pop('thumbnail')).decode('ascii')
+            parts = (len(encoded) + 3499) // 3500
+            if parts <= 8:
+                for i in range(parts):
+                    print(f'::notice::VP_EMULATOR_THUMB_{i+1}_OF_{parts}:{encoded[i*3500:(i+1)*3500]}')
+            else:
+                print('::warning::Emulator thumbnail exceeded annotation limit; see screenshot artifact')
         return report
 
 
@@ -154,7 +180,7 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     # Give the 3D scene time to initialize; no frame-rate claims are made.
     time.sleep(20)
     # Capture evidence even if a system dialog currently owns focus.
-    before = emu.screenshot(output / '01-game.png')
+    before = emu.screenshot(output / '01-game.png', emit_thumbnail=os.environ.get('VP_EMULATOR_EMIT_THUMB') == '1')
     emu.require_running()
     if before['width'] <= before['height'] or before['colors'] < 8:
         raise RuntimeError('game screenshot is not landscape or has a nearly uniform center')
