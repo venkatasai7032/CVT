@@ -140,6 +140,17 @@ jobs:
           path: emulator-apk
       - name: Check emulator smoke logic
         run: python3 tests/test_android_emulator_smoke.py
+      # Compile a CI-only shell injector; it is never packaged into the game.
+      - name: Build emulator framework multitouch injector
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/d8"
+          test -f "$ANDROID_HOME/platforms/android-34/android.jar"
+          mkdir -p "$RUNNER_TEMP/vp-inject-classes" "$RUNNER_TEMP/vp-inject-dex"
+          javac -source 8 -target 8 -cp "$ANDROID_HOME/platforms/android-34/android.jar" -d "$RUNNER_TEMP/vp-inject-classes" scripts/android/VicePatrolMultitouch.java
+          "$ANDROID_HOME/build-tools/34.0.0/d8" --min-api 34 --output "$RUNNER_TEMP/vp-inject-dex" "$RUNNER_TEMP/vp-inject-classes/VicePatrolMultitouch.class"
+          test -s "$RUNNER_TEMP/vp-inject-dex/classes.dex"
       - name: Enable emulator virtualization
         run: |
           if [ ! -e /dev/kvm ]; then echo '::error::KVM unavailable on this runner'; exit 1; fi
@@ -172,7 +183,7 @@ jobs:
           profile: pixel_2
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu host -no-snapshot -noaudio -no-boot-anim
-          script: ./scripts/ci-run-annotated.sh python3 scripts/test-android-emulator.py --apk emulator-apk/vice-patrol-debug.apk --output "$RUNNER_TEMP/vice-patrol-emulator"
+          script: ./scripts/ci-run-annotated.sh python3 scripts/test-android-emulator.py --apk emulator-apk/vice-patrol-debug.apk --output "$RUNNER_TEMP/vice-patrol-emulator" --multitouch-dex "$RUNNER_TEMP/vp-inject-dex/classes.dex"
       - name: Upload emulator screenshots
         if: always()
         uses: actions/upload-artifact@v4

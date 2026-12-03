@@ -290,6 +290,63 @@ Input Reader State (Nums of device: 3):
         self.assertNotIn(('shell', 'getevent', '-lp'), fake.calls)
 
 
+class FrameworkMultitouchTests(unittest.TestCase):
+    class Fake:
+        def __init__(self, fail_guard=0, result='VP_MULTI_TOUCH_INJECTION_COMPLETE', old_marker=False):
+            self.calls, self.guards, self.fail_guard, self.result, self.old_marker = [], 0, fail_guard, result, old_marker
+        def require_emulator(self):
+            self.guards += 1
+            self.calls.append(('guard',))
+            if self.guards == self.fail_guard: raise RuntimeError('not emulator')
+        def require_running(self): self.calls.append(('focused',))
+        def run(self, *args, **kwargs):
+            self.calls.append(args)
+            if args[0] == 'logcat':
+                return 'VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN' if self.old_marker else ''
+            if args[:2] == ('shell', 'env'): return self.result
+            return ''
+
+    def test_guarded_injection_requires_fresh_game_marker_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dex = Path(temp) / 'fixture.dex'
+            dex.write_bytes(b'fixture')
+            fake = self.Fake()
+            with redirect_stdout(io.StringIO()), patch.object(smoke, 'wait_for_marker') as marker:
+                smoke.exercise_emulator_multitouch(fake, dex)
+            marker.assert_called_once_with(fake, 'VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN', timeout=30)
+            self.assertEqual(fake.calls[0:2], [('guard',), ('focused',)])
+            self.assertIn(('shell', 'rm', '-f', '/data/local/tmp/vice-patrol-ci-multitouch.dex'), fake.calls)
+            self.assertEqual(sum(call == ('guard',) for call in fake.calls), 3)
+            self.assertTrue(any(call[:2] == ('shell', 'env') for call in fake.calls))
+
+    def test_refuses_nonemulator_and_stale_marker_before_push(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dex = Path(temp) / 'fixture.dex'
+            dex.write_bytes(b'fixture')
+            for fake in (self.Fake(fail_guard=1), self.Fake(old_marker=True)):
+                with self.assertRaises(RuntimeError): smoke.exercise_emulator_multitouch(fake, dex)
+                self.assertFalse(any(call[0] == 'push' for call in fake.calls))
+
+    def test_second_guard_failure_prevents_injection_and_still_checks_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dex = Path(temp) / 'fixture.dex'
+            dex.write_bytes(b'fixture')
+            fake = self.Fake(fail_guard=2)
+            with self.assertRaisesRegex(RuntimeError, 'not emulator'):
+                smoke.exercise_emulator_multitouch(fake, dex)
+            self.assertFalse(any(call[:2] == ('shell', 'env') for call in fake.calls))
+            self.assertIn(('shell', 'rm', '-f', '/data/local/tmp/vice-patrol-ci-multitouch.dex'), fake.calls)
+
+    def test_bad_injector_output_does_not_count_as_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dex = Path(temp) / 'fixture.dex'
+            dex.write_bytes(b'fixture')
+            fake = self.Fake(result='private VP_MULTI_TOUCH_FAILURE_SecurityException data')
+            with self.assertRaisesRegex(RuntimeError, 'VP_MULTI_TOUCH_FAILURE_SecurityException'):
+                smoke.exercise_emulator_multitouch(fake, dex)
+            self.assertIn(('shell', 'rm', '-f', '/data/local/tmp/vice-patrol-ci-multitouch.dex'), fake.calls)
+
+
 class EmulatorGuardTests(unittest.TestCase):
     def test_fixed_emulator_target_for_all_commands(self):
         with patch.object(smoke.subprocess, 'run') as runner:

@@ -338,7 +338,39 @@ def probe_emulator_multitouch(emu: Emulator) -> None:
         print('::warning::Disposable emulator input capability probe was unavailable')
 
 
-def run_smoke(adb: str, apk: Path, output: Path) -> None:
+def exercise_emulator_multitouch(emu: Emulator, dex: Path) -> None:
+    # Framework-injected pointer stream, not raw device events or a phone test.
+    # The host and the Java process both refuse non-QEMU targets. A fixed path
+    # and fixed serial avoid arbitrary device/shell arguments.
+    if not dex.is_file() or dex.stat().st_size == 0:
+        raise RuntimeError('CI multitouch injector DEX missing')
+    emu.require_emulator()
+    emu.require_running()
+    marker = 'VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN'
+    if marker in emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30):
+        raise RuntimeError('multi-touch marker was present before injection')
+    remote = '/data/local/tmp/vice-patrol-ci-multitouch.dex'
+    try:
+        emu.run('push', str(dex), remote, timeout=30)
+        emu.require_emulator()
+        emu.require_running()
+        result = emu.run('shell', 'env', f'CLASSPATH={remote}', 'app_process', '/system/bin',
+                         'VicePatrolMultitouch', timeout=45)
+        if 'VP_MULTI_TOUCH_INJECTION_COMPLETE' not in result:
+            error = re.search(r'\bVP_MULTI_TOUCH_FAILURE_[A-Za-z0-9_]{1,64}\b', result)
+            raise RuntimeError('multi-touch injector did not complete' + (': ' + error.group(0) if error else ''))
+        wait_for_marker(emu, marker, timeout=30)
+        emu.require_running()
+        print('::notice::Android emulator framework-injected three-pointer move/look/RUN marker passed (not physical touchscreen evidence).')
+    finally:
+        try:
+            emu.require_emulator()
+            emu.run('shell', 'rm', '-f', remote, timeout=15)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            print('::warning::Could not remove emulator-only input injector')
+
+
+def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = None) -> None:
     if not apk.is_file() or apk.stat().st_size == 0:
         raise RuntimeError('debug APK missing')
     emu = Emulator(adb)
@@ -433,6 +465,8 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     wait_for_marker(emu, markers[1])
     emu.screenshot(output / '09-after-look.png')
     emu.require_running()
+    if multitouch_dex is not None:
+        exercise_emulator_multitouch(emu, multitouch_dex)
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:
         raise RuntimeError('Godot emitted runtime errors; see emulator diagnostics')
@@ -446,9 +480,10 @@ def main() -> int:
     parser.add_argument('--adb', default='adb')
     parser.add_argument('--apk', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--multitouch-dex', type=Path, help='optional CI-only framework input injector')
     args = parser.parse_args()
     try:
-        run_smoke(args.adb, args.apk, args.output)
+        run_smoke(args.adb, args.apk, args.output, args.multitouch_dex)
     except (RuntimeError, OSError, ValueError, zlib.error, subprocess.TimeoutExpired) as exc:
         print(f'FAIL: emulator smoke: {exc}', file=sys.stderr)
         screenshots = sorted(args.output.glob('*.png')) if args.output.is_dir() else []
