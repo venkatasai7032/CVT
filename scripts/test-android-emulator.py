@@ -115,7 +115,13 @@ class Emulator:
         if not self.run('shell', 'pidof', PACKAGE):
             raise RuntimeError('game process is not running')
         focus = self.run('shell', 'dumpsys', 'window')
-        if not any(PACKAGE in line for line in focus.splitlines() if 'mCurrentFocus=' in line):
+        focus_lines = [line.strip() for line in focus.splitlines() if 'mCurrentFocus=' in line]
+        if not any(PACKAGE in line for line in focus_lines):
+            # Disposable emulator only; publish enough context to diagnose a
+            # permission dialog or unexpected window when CI logs are blocked.
+            for line in focus_lines[:2]:
+                safe = ''.join(c for c in line if c.isascii() and (c.isalnum() or c in ' ={}./_:-'))
+                print(f'::notice::Emulator current focus: {safe[:220]}')
             raise RuntimeError('game window is not in focus')
 
     def screenshot(self, path: Path) -> dict:
@@ -141,8 +147,9 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
         raise RuntimeError('launch did not report success')
     # Give the 3D scene time to initialize; no frame-rate claims are made.
     time.sleep(20)
-    emu.require_running()
+    # Capture evidence even if a system dialog currently owns focus.
     before = emu.screenshot(output / '01-game.png')
+    emu.require_running()
     if before['width'] <= before['height'] or before['colors'] < 8:
         raise RuntimeError('game screenshot is not landscape or has a nearly uniform center')
     emu.run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
