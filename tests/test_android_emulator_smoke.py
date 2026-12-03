@@ -178,6 +178,39 @@ add device 2: /dev/input/event4
         self.assertEqual(smoke.find_multitouch_devices(text.replace('/dev/input/event3', '/dev/input/evil;')), [])
 
 
+    def test_probe_checks_emulator_before_and_after_root(self):
+        class Fake:
+            def __init__(self): self.calls = []
+            def require_emulator(self): self.calls.append(('guard',))
+            def run(self, *args, **kwargs):
+                self.calls.append(args)
+                return {'root': 'restarting adbd as root', 'wait-for-device': '',
+                        'id': '0', 'getevent': ''}.get(args[0] if args[0] != 'shell' else args[1], '')
+        fake = Fake()
+        smoke.probe_emulator_multitouch(fake)
+        self.assertEqual(fake.calls, [('guard',), ('root',), ('wait-for-device',), ('guard',),
+                                      ('shell', 'id', '-u'), ('shell', 'getevent', '-lp')])
+
+    def test_probe_stops_on_guard_failure_or_unavailable_root(self):
+        class Fake:
+            def __init__(self, fail_guard=0, uid='0'):
+                self.calls, self.guards, self.fail_guard, self.uid = [], 0, fail_guard, uid
+            def require_emulator(self):
+                self.guards += 1
+                self.calls.append(('guard',))
+                if self.guards == self.fail_guard: raise RuntimeError('not emulator')
+            def run(self, *args, **kwargs):
+                self.calls.append(args)
+                return self.uid if args == ('shell', 'id', '-u') else ''
+        for failing_guard, expected in [(1, [('guard',)]), (2, [('guard',), ('root',), ('wait-for-device',), ('guard',)])]:
+            fake = Fake(fail_guard=failing_guard)
+            smoke.probe_emulator_multitouch(fake)
+            self.assertEqual(fake.calls, expected)
+        fake = Fake(uid='2000')
+        smoke.probe_emulator_multitouch(fake)
+        self.assertNotIn(('shell', 'getevent', '-lp'), fake.calls)
+
+
 class EmulatorGuardTests(unittest.TestCase):
     def test_fixed_emulator_target_for_all_commands(self):
         with patch.object(smoke.subprocess, 'run') as runner:
