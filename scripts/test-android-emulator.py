@@ -259,7 +259,12 @@ def find_multitouch_devices(events: str) -> list[dict]:
             if match:
                 ranges[axis] = [int(match.group(1)), int(match.group(2))]
         if len(ranges) == 3 and all(bounds[1] > bounds[0] for bounds in ranges.values()):
-            found.append({'path': path.group(1), 'ranges': ranges})
+            # Device names are metadata, not trusted CI workflow commands.
+            # Restrict characters and length before printing any annotation.
+            name_match = re.search(r'^\s*name:\s*"([^"\r\n]*)"', block, re.MULTILINE)
+            raw_name = name_match.group(1) if name_match else ''
+            name = re.sub(r'[^a-zA-Z0-9 ._-]', '_', raw_name)[:64] or 'unknown'
+            found.append({'path': path.group(1), 'name': name, 'ranges': ranges})
     return found
 
 
@@ -275,8 +280,12 @@ def probe_emulator_multitouch(emu: Emulator) -> None:
             print('::notice::Disposable emulator input probe: adb root unavailable')
             return
         devices = find_multitouch_devices(emu.run('shell', 'getevent', '-lp', timeout=45))
-        summary = '; '.join(f"{d['path']} slot={d['ranges']['ABS_MT_SLOT']} x={d['ranges']['ABS_MT_POSITION_X']} y={d['ranges']['ABS_MT_POSITION_Y']}" for d in devices)
-        print(f'::notice::Disposable emulator protocol-B multi-touch capability: {summary or "none found"}')
+        print(f'::notice::Disposable emulator protocol-B candidates: {len(devices)} (capabilities only; active display not identified)')
+        for device in devices[:16]:
+            ranges = device['ranges']
+            print(f"::notice::Input candidate {device['path']} name={device['name']} slot={ranges['ABS_MT_SLOT']} x={ranges['ABS_MT_POSITION_X']} y={ranges['ABS_MT_POSITION_Y']}")
+        if len(devices) > 16:
+            print('::notice::Additional input candidates omitted')
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         print('::warning::Disposable emulator input capability probe was unavailable')
 

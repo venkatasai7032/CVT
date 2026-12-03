@@ -173,7 +173,14 @@ add device 2: /dev/input/event4
         devices = smoke.find_multitouch_devices(text)
         self.assertEqual(len(devices), 1)
         self.assertEqual(devices[0]['path'], '/dev/input/event3')
+        self.assertEqual(devices[0]['name'], 'generic touch')
         self.assertEqual(devices[0]['ranges']['ABS_MT_POSITION_X'], [0, 32767])
+        unsafe_name = text.replace('generic touch', '::error::bad%' + 'X' * 100)
+        safe_name = smoke.find_multitouch_devices(unsafe_name)[0]['name']
+        self.assertEqual(len(safe_name), 64)
+        self.assertNotIn(':', safe_name)
+        self.assertNotIn('%', safe_name)
+        self.assertEqual(smoke.find_multitouch_devices(text.replace('  name: "generic touch"', ''))[0]['name'], 'unknown')
         self.assertEqual(smoke.find_multitouch_devices(text.replace('ABS_MT_TRACKING_ID', 'missing')), [])
         self.assertEqual(smoke.find_multitouch_devices(text.replace('/dev/input/event3', '/dev/input/evil;')), [])
 
