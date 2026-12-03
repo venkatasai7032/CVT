@@ -234,6 +234,16 @@ def wait_for_marker(emu: Emulator, marker: str, *, timeout: float = 30.0) -> Non
         time.sleep(2)
 
 
+def require_paused_view(before: dict, paused: dict) -> None:
+    if (before['width'], before['height']) != (paused['width'], paused['height']) or paused['mean'] >= before['mean'] * 0.7:
+        raise RuntimeError('pause did not produce the expected darker overlay')
+
+
+def require_resumed_view(before: dict, resumed: dict) -> None:
+    if (before['width'], before['height']) != (resumed['width'], resumed['height']) or abs(before['mean'] - resumed['mean']) > 0.12:
+        raise RuntimeError('resume did not restore the expected game view')
+
+
 def run_smoke(adb: str, apk: Path, output: Path) -> None:
     if not apk.is_file() or apk.stat().st_size == 0:
         raise RuntimeError('debug APK missing')
@@ -264,14 +274,24 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     time.sleep(3)
     emu.require_running()
     paused = emu.screenshot(output / '02-pause.png')
-    if (before['width'], before['height']) != (paused['width'], paused['height']) or paused['mean'] >= before['mean'] * 0.7:
-        raise RuntimeError('Back did not produce the expected darker pause overlay')
+    require_paused_view(before, paused)
     emu.run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     time.sleep(3)
     emu.require_running()
     resumed = emu.screenshot(output / '03-resume.png')
-    if (before['width'], before['height']) != (resumed['width'], resumed['height']) or abs(before['mean'] - resumed['mean']) > 0.12:
-        raise RuntimeError('second Back did not restore the expected game view')
+    require_resumed_view(before, resumed)
+    # Fixed 1280x720 CI emulator geometry. Exercise the native touchscreen
+    # buttons separately from Android Back; not a multi-touch or phone test.
+    emu.run('shell', 'input', 'touchscreen', 'tap', '1195', '47')
+    time.sleep(3)
+    emu.require_running()
+    touch_paused = emu.screenshot(output / '04-pause-touch.png')
+    require_paused_view(before, touch_paused)
+    emu.run('shell', 'input', 'touchscreen', 'tap', '640', '500')
+    time.sleep(3)
+    emu.require_running()
+    touch_resumed = emu.screenshot(output / '05-resume-touch.png')
+    require_resumed_view(before, touch_resumed)
     # Single-finger injected touchscreen swipes, not simultaneous multi-touch
     # and not a substitute for physical-device input, comfort or performance.
     markers = ('VP_ANDROID_TOUCH_MOVED', 'VP_ANDROID_TOUCH_LOOKED')
@@ -282,11 +302,12 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     wait_for_marker(emu, markers[0])
     emu.run('shell', 'input', 'touchscreen', 'swipe', '900', '350', '1050', '350', '1500', timeout=30)
     wait_for_marker(emu, markers[1])
-    emu.screenshot(output / '04-after-touch.png')
+    emu.screenshot(output / '06-after-touch.png')
+    emu.require_running()
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:
         raise RuntimeError('Godot emitted runtime errors; see emulator diagnostics')
-    print(f'::notice::Emulator installed APK SHA-256 {sha}; landscape {before["width"]}x{before["height"]}; Back pause/resume screenshots and single-finger movement/look markers passed.')
+    print(f'::notice::Emulator installed APK SHA-256 {sha}; landscape {before["width"]}x{before["height"]}; Back and touch-button pause/resume screenshots plus single-finger movement/look markers passed.')
     print('Android emulator smoke passed; this is not a physical-device or performance test.')
 
 
@@ -300,7 +321,8 @@ def main() -> int:
         run_smoke(args.adb, args.apk, args.output)
     except (RuntimeError, OSError, ValueError, zlib.error, subprocess.TimeoutExpired) as exc:
         print(f'FAIL: emulator smoke: {exc}', file=sys.stderr)
-        failure_diagnostics(args.adb, args.output / '01-game.png')
+        screenshots = sorted(args.output.glob('*.png')) if args.output.is_dir() else []
+        failure_diagnostics(args.adb, screenshots[-1] if screenshots else args.output / '01-game.png')
         return 1
     return 0
 

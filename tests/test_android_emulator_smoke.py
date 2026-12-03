@@ -75,6 +75,20 @@ class ScreenshotTests(unittest.TestCase):
         self.assertLess(smoke.summarize_png(png(dark=True))['mean'], smoke.summarize_png(png())['mean'] * 0.7)
 
 
+class PauseImageChecks(unittest.TestCase):
+    def test_pause_and_resume_require_matching_size_and_brightness(self):
+        game = {'width': 1280, 'height': 720, 'mean': 0.6}
+        paused = {'width': 1280, 'height': 720, 'mean': 0.2}
+        smoke.require_paused_view(game, paused)
+        smoke.require_resumed_view(game, dict(game))
+        with self.assertRaisesRegex(RuntimeError, 'pause'):
+            smoke.require_paused_view(game, dict(game))
+        with self.assertRaisesRegex(RuntimeError, 'resume'):
+            smoke.require_resumed_view(game, paused)
+        with self.assertRaisesRegex(RuntimeError, 'pause'):
+            smoke.require_paused_view(game, {'width': 720, 'height': 1280, 'mean': 0.2})
+
+
 class GodotLogTests(unittest.TestCase):
     def test_detects_runtime_errors_but_not_warnings(self):
         log = ('I/godot: ready\nE/godot: WARNING: shader cache cold\n'
