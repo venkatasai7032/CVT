@@ -145,16 +145,41 @@ class Emulator:
         png = self.run('exec-out', 'screencap', '-p', binary=True)
         report = summarize_png(png, thumbnail=emit_thumbnail)
         path.write_bytes(png)
-        print('::notice::Emulator screenshot %dx%d, center colors %d, mean %.3f' % (report['width'], report['height'], report['colors'], report['mean']))
+        print('Emulator screenshot %dx%d, center colors %d, mean %.3f' % (report['width'], report['height'], report['colors'], report['mean']))
         if emit_thumbnail:
-            encoded = base64.b64encode(report.pop('thumbnail')).decode('ascii')
-            parts = (len(encoded) + 3499) // 3500
-            if parts <= 8:
-                for i in range(parts):
-                    print(f'::notice::VP_EMULATOR_THUMB_{i+1}_OF_{parts}:{encoded[i*3500:(i+1)*3500]}')
-            else:
-                print('::warning::Emulator thumbnail exceeded annotation limit; see screenshot artifact')
+            emit_thumb(report.pop('thumbnail'))
         return report
+
+
+def emit_thumb(thumb: bytes) -> None:
+    encoded = base64.b64encode(thumb).decode('ascii')
+    parts = (len(encoded) + 3499) // 3500
+    if parts <= 8:
+        for i in range(parts):
+            print(f'::notice::VP_EMULATOR_THUMB_{i+1}_OF_{parts}:{encoded[i*3500:(i+1)*3500]}')
+    else:
+        print('::warning::Emulator thumbnail exceeded annotation limit; see screenshot artifact')
+
+
+def failure_diagnostics(adb: str, screenshot: Path) -> None:
+    # Only the fixed, verified disposable emulator is queried. Never use this
+    # on a physical device: logcat can contain private data on a real phone.
+    try:
+        emu = Emulator(adb)
+        emu.require_emulator()
+        if screenshot.is_file():
+            has_thumb = os.environ.get('VP_EMULATOR_EMIT_THUMB') == '1'
+            report = summarize_png(screenshot.read_bytes(), thumbnail=has_thumb)
+            print('::notice::Last emulator screenshot %dx%d, center colors %d, mean %.3f' % (report['width'], report['height'], report['colors'], report['mean']))
+            if has_thumb:
+                emit_thumb(report['thumbnail'])
+        log = emu.run('logcat', '-d', '-v', 'brief', '-t', '5000', timeout=40)
+        keywords = ('godot', 'FATAL EXCEPTION', 'AndroidRuntime', 'Fatal signal', 'org.vicepatrol.mobile')
+        lines = [line for line in log.splitlines() if any(word in line for word in keywords)]
+        safe = ' | '.join(''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')[:220] for line in lines[-18:])
+        print(f'::notice::Emulator-only recent app log: {safe[:6000] or "no matching entries"}')
+    except (RuntimeError, OSError, ValueError, zlib.error, subprocess.TimeoutExpired):
+        print('::warning::Emulator failure diagnostics unavailable')
 
 
 def wait_for_game_screen(emu: Emulator, path: Path, *, timeout: float = 120.0) -> dict:
@@ -167,12 +192,6 @@ def wait_for_game_screen(emu: Emulator, path: Path, *, timeout: float = 120.0) -
         if report['width'] > report['height'] and report['colors'] >= 8:
             return report
         if time.monotonic() >= deadline:
-            if os.environ.get('VP_EMULATOR_EMIT_THUMB') == '1':
-                emu.screenshot(path, emit_thumbnail=True)
-            log = emu.run('logcat', '-d', '-t', '1500', '-s', 'godot:V', timeout=30)
-            for line in log.splitlines()[-12:]:
-                safe = ''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')
-                print(f'::notice::Emulator Godot log: {safe[:240]}')
             raise RuntimeError('game screenshot remained non-landscape or nearly uniform after bounded wait')
         time.sleep(8)
 
@@ -225,6 +244,7 @@ def main() -> int:
         run_smoke(args.adb, args.apk, args.output)
     except (RuntimeError, OSError, ValueError, zlib.error, subprocess.TimeoutExpired) as exc:
         print(f'FAIL: emulator smoke: {exc}', file=sys.stderr)
+        failure_diagnostics(args.adb, args.output / '01-game.png')
         return 1
     return 0
 

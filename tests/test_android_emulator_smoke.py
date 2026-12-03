@@ -94,7 +94,6 @@ class EmulatorWaitTests(unittest.TestCase):
         class Fake:
             def screenshot(self, _path): return {'width': 1920, 'height': 1080, 'colors': 1}
             def require_running(self): pass
-            def run(self, *args, **kwargs): return 'godot initialization log'
         with patch.object(smoke.time, 'monotonic', side_effect=[10, 11]), patch.dict(smoke.os.environ, {'VP_EMULATOR_EMIT_THUMB': '0'}):
             with self.assertRaisesRegex(RuntimeError, 'bounded wait'):
                 smoke.wait_for_game_screen(Fake(), Path('unused'), timeout=0.5)
