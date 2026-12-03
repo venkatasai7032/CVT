@@ -245,6 +245,42 @@ def require_resumed_view(before: dict, resumed: dict) -> None:
         raise RuntimeError('resume did not restore the expected game view')
 
 
+def find_multitouch_devices(events: str) -> list[dict]:
+    # Parse only emulator-reported Linux input capability metadata. A device
+    # needs protocol-B slots, tracking IDs and both coordinate axes.
+    found = []
+    for block in re.split(r'(?=add device \d+: )', events):
+        path = re.search(r'^add device \d+: (/dev/input/event\d+)\s*$', block, re.MULTILINE)
+        if not path or not all(key in block for key in ('ABS_MT_SLOT', 'ABS_MT_TRACKING_ID', 'ABS_MT_POSITION_X', 'ABS_MT_POSITION_Y')):
+            continue
+        ranges = {}
+        for axis in ('ABS_MT_SLOT', 'ABS_MT_POSITION_X', 'ABS_MT_POSITION_Y'):
+            match = re.search(rf'{axis}\s*:\s*value\s*-?\d+\s*,\s*min\s*(-?\d+)\s*,\s*max\s*(-?\d+)', block)
+            if match:
+                ranges[axis] = [int(match.group(1)), int(match.group(2))]
+        if len(ranges) == 3 and all(bounds[1] > bounds[0] for bounds in ranges.values()):
+            found.append({'path': path.group(1), 'ranges': ranges})
+    return found
+
+
+def probe_emulator_multitouch(emu: Emulator) -> None:
+    # Read capability metadata only; this does not inject multi-finger input.
+    # Target/property check is repeated after adb root restarts the server.
+    try:
+        emu.require_emulator()
+        emu.run('root', timeout=45)
+        emu.run('wait-for-device', timeout=60)
+        emu.require_emulator()
+        if emu.run('shell', 'id', '-u') != '0':
+            print('::notice::Disposable emulator input probe: adb root unavailable')
+            return
+        devices = find_multitouch_devices(emu.run('shell', 'getevent', '-lp', timeout=45))
+        summary = '; '.join(f"{d['path']} slot={d['ranges']['ABS_MT_SLOT']} x={d['ranges']['ABS_MT_POSITION_X']} y={d['ranges']['ABS_MT_POSITION_Y']}" for d in devices)
+        print(f'::notice::Disposable emulator protocol-B multi-touch capability: {summary or "none found"}')
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        print('::warning::Disposable emulator input capability probe was unavailable')
+
+
 def run_smoke(adb: str, apk: Path, output: Path) -> None:
     if not apk.is_file() or apk.stat().st_size == 0:
         raise RuntimeError('debug APK missing')
@@ -345,6 +381,7 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
         raise RuntimeError('Godot emitted runtime errors; see emulator diagnostics')
     print(f'::notice::Emulator installed APK SHA-256 {sha}; landscape {before["width"]}x{before["height"]}; Back, touch buttons, held-move background cancellation/resume and single-finger look checks passed.')
     print('Android emulator smoke passed; this is not a physical-device or performance test.')
+    probe_emulator_multitouch(emu)
 
 
 def main() -> int:

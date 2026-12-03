@@ -158,6 +158,26 @@ class TouchMarkerTests(unittest.TestCase):
                 smoke.wait_for_marker(Fake(), 'VP_ANDROID_TOUCH_LOOKED', timeout=0.5)
 
 
+class MultitouchCapabilityTests(unittest.TestCase):
+    def test_requires_slots_tracking_and_xy_ranges(self):
+        text = """add device 1: /dev/input/event3
+  name: "generic touch"
+  events:
+    ABS (0003): ABS_MT_SLOT : value 0, min 0, max 9, fuzz 0
+                ABS_MT_POSITION_X : value 0, min 0, max 32767, fuzz 0
+                ABS_MT_POSITION_Y : value 0, min 0, max 32767, fuzz 0
+                ABS_MT_TRACKING_ID : value 0, min 0, max 65535
+add device 2: /dev/input/event4
+    ABS_MT_POSITION_X : value 0, min 0, max 1000
+"""
+        devices = smoke.find_multitouch_devices(text)
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(devices[0]['path'], '/dev/input/event3')
+        self.assertEqual(devices[0]['ranges']['ABS_MT_POSITION_X'], [0, 32767])
+        self.assertEqual(smoke.find_multitouch_devices(text.replace('ABS_MT_TRACKING_ID', 'missing')), [])
+        self.assertEqual(smoke.find_multitouch_devices(text.replace('/dev/input/event3', '/dev/input/evil;')), [])
+
+
 class EmulatorGuardTests(unittest.TestCase):
     def test_fixed_emulator_target_for_all_commands(self):
         with patch.object(smoke.subprocess, 'run') as runner:
