@@ -5,6 +5,8 @@ on:
       - 'mobile/**'
       - 'scripts/test-mobile.sh'
       - 'scripts/godot-log-check.sh'
+      - 'scripts/ci-run-annotated.sh'
+      - 'tests/test-ci-annotations.sh'
       - 'scripts/verify-godot-download.py'
       - 'tests/test_godot_download_verification.py'
       - 'scripts/test-export-pack.sh'
@@ -24,6 +26,8 @@ on:
       - 'mobile/**'
       - 'scripts/test-mobile.sh'
       - 'scripts/godot-log-check.sh'
+      - 'scripts/ci-run-annotated.sh'
+      - 'tests/test-ci-annotations.sh'
       - 'scripts/verify-godot-download.py'
       - 'tests/test_godot_download_verification.py'
       - 'scripts/test-export-pack.sh'
@@ -49,6 +53,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Test failure annotation wiring
+        run: ./tests/test-ci-annotations.sh
       - name: Test Godot archive checksum verification
         run: python3 tests/test_godot_download_verification.py
       - name: Test Android toolchain diagnostic
@@ -68,8 +74,8 @@ jobs:
       - name: Import and run native tests
         env:
           GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
-        run: ./scripts/test-mobile.sh
+        run: ./scripts/ci-run-annotated.sh ./scripts/test-mobile.sh
       - name: Verify isolated Android resource pack
         env:
           GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
-        run: ./scripts/test-export-pack.sh
+        run: ./scripts/ci-run-annotated.sh ./scripts/test-export-pack.sh

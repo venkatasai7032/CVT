@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   android-debug:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +26,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      # The GitHub-hosted 24.04 image includes the Android SDK. The separate
+      # setup action failed in the first run before exporting; use the SDK
+      # already present on this runner instead of silently substituting tools.
+      - name: Check preinstalled Android SDK
+        run: |
+          test -n "${ANDROID_HOME:-}" || { echo '::error::ANDROID_HOME is missing'; exit 1; }
+          test -x "$ANDROID_HOME/platform-tools/adb" || { echo '::error::Android SDK platform-tools missing'; exit 1; }
+          test -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" || { echo '::error::Android SDK build-tools 34.0.0 missing'; exit 1; }
+          test -d "$ANDROID_HOME/platforms/android-34" || { echo '::error::Android platform 34 missing'; exit 1; }
+      - name: Test failure annotation wiring
+        run: ./tests/test-ci-annotations.sh
       - name: Test Godot archive checksum verification
         run: python3 tests/test_godot_download_verification.py
       - name: Test Android toolchain diagnostic
@@ -37,8 +47,6 @@ jobs:
         run: python3 tests/test_android_apk_structure.py
       - name: Test APK verification wiring
         run: ./tests/test-android-apk-verification.sh
-      - name: Install Android packages
-        run: sdkmanager 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0'
       - name: Download Godot editor and Android template
         run: |
           curl --retry 3 -fsSL https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip -o "$RUNNER_TEMP/godot.zip"
@@ -53,7 +61,7 @@ jobs:
         env:
           GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
         run: |
-          ./scripts/test-mobile.sh
+          ./scripts/ci-run-annotated.sh ./scripts/test-mobile.sh
           python3 - <<'PY'
           import json, os, pathlib, re
           path = pathlib.Path.home() / '.config/godot/editor_settings-4.4.tres'
@@ -70,7 +78,7 @@ jobs:
       - name: Verify isolated Android resource pack
         env:
           GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
-        run: ./scripts/test-export-pack.sh
+        run: ./scripts/ci-run-annotated.sh ./scripts/test-export-pack.sh
       - name: Create disposable debug signing key
         run: |
           password="$(openssl rand -hex 16)"
