@@ -52,6 +52,20 @@ func _check_render() -> void:
 		printerr("FAIL: failed to save rendered screenshot")
 		quit(1)
 		return
+	# Opt-in low-resolution CI diagnostic for environments unable to retrieve
+	# artifacts. This is publicly visible in check annotations; never use it for
+	# screenshots containing user data. The full screenshot remains an artifact.
+	if OS.get_environment("VP_RENDER_EMIT_THUMB") == "1":
+		var thumb := image.duplicate() as Image
+		thumb.resize(320, 180, Image.INTERPOLATE_LANCZOS)
+		var encoded := Marshalls.raw_to_base64(thumb.save_jpg_to_buffer(0.45))
+		var chunk_size := 3500
+		var parts := ceili(float(encoded.length()) / chunk_size)
+		if parts <= 8:
+			for part in range(parts):
+				print("::notice::VP_RENDER_THUMB_%d_OF_%d:%s" % [part + 1, parts, encoded.substr(part * chunk_size, chunk_size)])
+		else:
+			print("::warning::Render thumbnail too large for diagnostic annotations; use the screenshot artifact.")
 	print("VP_RENDER_PASS: %dx%d, %d quantized central colors" % [width, height, colors.size()])
 	print("::notice::Desktop software-render smoke captured %dx%d, %d quantized central colors; not an Android or visual-quality test." % [width, height, colors.size()])
 	quit()

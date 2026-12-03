@@ -93,6 +93,7 @@ jobs:
         env:
           GODOT_BIN: ${{ runner.temp }}/godot/Godot_v4.4.1-stable_linux.x86_64
           VP_RENDER_SCREENSHOT: ${{ runner.temp }}/vice-patrol-desktop-software.png
+          VP_RENDER_EMIT_THUMB: '1'
         run: ./scripts/ci-run-annotated.sh ./scripts/test-desktop-render.sh
       - name: Upload desktop smoke screenshot
         uses: actions/upload-artifact@v4
