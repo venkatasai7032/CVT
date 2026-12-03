@@ -157,6 +157,26 @@ class Emulator:
         return report
 
 
+def wait_for_game_screen(emu: Emulator, path: Path, *, timeout: float = 120.0) -> dict:
+    # Software-emulated 3D initialization can take longer than the activity
+    # launch. This waits for nonuniform world output, not a performance target.
+    deadline = time.monotonic() + timeout
+    while True:
+        report = emu.screenshot(path)
+        emu.require_running()
+        if report['width'] > report['height'] and report['colors'] >= 8:
+            return report
+        if time.monotonic() >= deadline:
+            if os.environ.get('VP_EMULATOR_EMIT_THUMB') == '1':
+                emu.screenshot(path, emit_thumbnail=True)
+            log = emu.run('logcat', '-d', '-t', '1500', '-s', 'godot:V', timeout=30)
+            for line in log.splitlines()[-12:]:
+                safe = ''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')
+                print(f'::notice::Emulator Godot log: {safe[:240]}')
+            raise RuntimeError('game screenshot remained non-landscape or nearly uniform after bounded wait')
+        time.sleep(8)
+
+
 def run_smoke(adb: str, apk: Path, output: Path) -> None:
     if not apk.is_file() or apk.stat().st_size == 0:
         raise RuntimeError('debug APK missing')
@@ -177,13 +197,8 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     launch = emu.run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', PACKAGE, timeout=120)
     if 'Error' in launch or 'Status: ok' not in launch:
         raise RuntimeError('launch did not report success')
-    # Give the 3D scene time to initialize; no frame-rate claims are made.
-    time.sleep(20)
     # Capture evidence even if a system dialog currently owns focus.
-    before = emu.screenshot(output / '01-game.png', emit_thumbnail=os.environ.get('VP_EMULATOR_EMIT_THUMB') == '1')
-    emu.require_running()
-    if before['width'] <= before['height'] or before['colors'] < 8:
-        raise RuntimeError('game screenshot is not landscape or has a nearly uniform center')
+    before = wait_for_game_screen(emu, output / '01-game.png')
     emu.run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     time.sleep(3)
     emu.require_running()
