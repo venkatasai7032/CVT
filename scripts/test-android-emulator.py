@@ -137,6 +137,12 @@ def run_smoke(adb: str, apk: Path, output: Path) -> None:
     emu = Emulator(adb)
     # Fixed target + emulator property guard before any modifying ADB command.
     emu.require_emulator()
+    # The stock emulator's first full-screen launch shows an Android-owned
+    # ImmersiveModeConfirmation window. Pre-confirm it on this disposable
+    # emulator so it cannot obscure the game; this does not test phone UX.
+    emu.run('shell', 'settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed')
+    if emu.run('shell', 'settings', 'get', 'secure', 'immersive_mode_confirmations') != 'confirmed':
+        raise RuntimeError('could not suppress emulator immersive-mode confirmation')
     output.mkdir(parents=True, exist_ok=True)
     sha = hashlib.sha256(apk.read_bytes()).hexdigest()
     result = emu.run('install', '-r', str(apk), timeout=180)
