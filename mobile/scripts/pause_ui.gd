@@ -195,8 +195,13 @@ func apply_safe_layout(safe: Rect2) -> void:
 		touch_controls.set_pause_exclusion(Rect2(pause_button.position, drawn_pause_size))
 
 func pause_game() -> void:
+	var debug_three_held := false
 	if touch_controls:
+		if OS.has_feature("android") and OS.is_debug_build():
+			debug_three_held = touch_controls._debug_capture_pause_held()
 		touch_controls.reset_touches()
+		if debug_three_held and touch_controls._debug_pause_controls_clear():
+			print("VP_ANDROID_PAUSE_HELD_CONTROLS_CLEARED")
 	game_paused.emit()
 	get_tree().paused = true
 	overlay.visible = true
@@ -205,6 +210,8 @@ func pause_game() -> void:
 func resume_game() -> void:
 	if touch_controls:
 		touch_controls.reset_touches()
+		if OS.has_feature("android") and OS.is_debug_build() and touch_controls._debug_pause_move >= 0:
+			touch_controls._debug_pause_resumed = true
 	get_tree().paused = false
 	game_resumed.emit()
 	overlay.visible = false

@@ -27,6 +27,11 @@ var exclusion_rect := Rect2()
 var _screen_transform := Transform2D.IDENTITY
 # Non-sensitive, once-per-session Android debug smoke marker only.
 var _android_multi_touch_stage := 0
+var _debug_pause_move := -1
+var _debug_pause_look := -1
+var _debug_pause_resumed := false
+var _debug_pause_move_seen := false
+var _debug_pause_look_seen := false
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -149,6 +154,35 @@ func joystick_draw_offset() -> Vector2:
 func _simultaneous_gameplay_look(index: int, relative: Vector2) -> bool:
 	return index == look_finger and look_finger >= 0 and joystick_finger >= 0 and sprint_finger >= 0 and joystick_finger != look_finger and joystick_finger != sprint_finger and look_finger != sprint_finger and sprinting and movement.length() > 0.15 and relative.length() > 0.01
 
+# CI-only diagnostic: remember the two active IDs across pause without logging
+# them, then confirm stale drags are received but own no gameplay controls.
+func _debug_capture_pause_held() -> bool:
+	_debug_pause_move = -1
+	_debug_pause_look = -1
+	_debug_pause_resumed = false
+	_debug_pause_move_seen = false
+	_debug_pause_look_seen = false
+	if joystick_finger < 0 or look_finger < 0 or sprint_finger < 0 or joystick_finger == look_finger or joystick_finger == sprint_finger or look_finger == sprint_finger or not sprinting or movement.length() <= 0.15:
+		return false
+	_debug_pause_move = joystick_finger
+	_debug_pause_look = look_finger
+	return true
+
+func _debug_pause_controls_clear() -> bool:
+	return joystick_finger == -1 and look_finger == -1 and sprint_finger == -1 and movement == Vector2.ZERO and not sprinting
+
+func _debug_observe_stale_drag(index: int) -> bool:
+	if not _debug_pause_resumed or not _debug_pause_controls_clear():
+		return false
+	if index == _debug_pause_move:
+		_debug_pause_move_seen = true
+	if index == _debug_pause_look:
+		_debug_pause_look_seen = true
+	if _debug_pause_move_seen and _debug_pause_look_seen:
+		_debug_pause_resumed = false
+		return true
+	return false
+
 # Android debug-only observation state. Each transition follows actual game
 # state after an input event; no coordinates or finger IDs are logged.
 func _multi_touch_debug_look(index: int, relative: Vector2) -> String:
@@ -223,6 +257,8 @@ func _input(event: InputEvent) -> void:
 				var look_marker := _multi_touch_debug_look(drag.index, drag.relative)
 				if not look_marker.is_empty():
 					print(look_marker)
+		if OS.has_feature("android") and OS.is_debug_build() and _debug_observe_stale_drag(drag.index):
+			print("VP_ANDROID_PAUSE_STALE_DRAGS_IGNORED")
 
 func _draw() -> void:
 	var origin := joystick_draw_origin()

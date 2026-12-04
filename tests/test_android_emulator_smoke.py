@@ -315,7 +315,8 @@ class FrameworkMultitouchTests(unittest.TestCase):
                 smoke.exercise_emulator_multitouch(fake, dex)
             self.assertEqual([call.args[1] for call in marker.call_args_list], [
                 'VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN', 'VP_ANDROID_MULTI_TOUCH_AFTER_RUN_RELEASE',
-                'VP_ANDROID_MULTI_TOUCH_AFTER_LOOK_RELEASE', 'VP_ANDROID_MULTI_TOUCH_ALL_RELEASED'])
+                'VP_ANDROID_MULTI_TOUCH_AFTER_LOOK_RELEASE', 'VP_ANDROID_MULTI_TOUCH_ALL_RELEASED',
+                'VP_ANDROID_PAUSE_HELD_CONTROLS_CLEARED', 'VP_ANDROID_PAUSE_STALE_DRAGS_IGNORED'])
             self.assertEqual(fake.calls[0:2], [('guard',), ('focused',)])
             self.assertIn(('shell', 'rm', '-f', '/data/local/tmp/vice-patrol-ci-multitouch.dex'), fake.calls)
             self.assertEqual(sum(call == ('guard',) for call in fake.calls), 3)

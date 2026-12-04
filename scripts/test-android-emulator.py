@@ -347,7 +347,8 @@ def exercise_emulator_multitouch(emu: Emulator, dex: Path) -> None:
     emu.require_emulator()
     emu.require_running()
     markers = ('VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN', 'VP_ANDROID_MULTI_TOUCH_AFTER_RUN_RELEASE',
-               'VP_ANDROID_MULTI_TOUCH_AFTER_LOOK_RELEASE', 'VP_ANDROID_MULTI_TOUCH_ALL_RELEASED')
+               'VP_ANDROID_MULTI_TOUCH_AFTER_LOOK_RELEASE', 'VP_ANDROID_MULTI_TOUCH_ALL_RELEASED',
+               'VP_ANDROID_PAUSE_HELD_CONTROLS_CLEARED', 'VP_ANDROID_PAUSE_STALE_DRAGS_IGNORED')
     old_log = emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30)
     if any(marker in old_log for marker in markers):
         raise RuntimeError('multi-touch marker was present before injection')
@@ -364,7 +365,7 @@ def exercise_emulator_multitouch(emu: Emulator, dex: Path) -> None:
         for marker in markers:
             wait_for_marker(emu, marker, timeout=30)
         emu.require_running()
-        print('::notice::Emulator framework-injected move/look/RUN and RUN-look-move release checks passed (not physical touchscreen evidence).')
+        print('::notice::Emulator framework-injected multi-touch release and pause/resume stale-drag checks passed (not physical touchscreen evidence).')
     finally:
         try:
             emu.require_emulator()

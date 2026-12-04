@@ -9,8 +9,8 @@ import java.lang.reflect.Method;
 
 public final class VicePatrolMultitouch {
     private static final int WAIT_FOR_FINISH = 2;
-    private static final MotionEvent.PointerProperties[] PROPERTIES = new MotionEvent.PointerProperties[3];
-    private static final MotionEvent.PointerCoords[] COORDS = new MotionEvent.PointerCoords[3];
+    private static final MotionEvent.PointerProperties[] PROPERTIES = new MotionEvent.PointerProperties[4];
+    private static final MotionEvent.PointerCoords[] COORDS = new MotionEvent.PointerCoords[4];
     private static Object manager;
     private static Method inject;
     private static long downTime;
@@ -49,7 +49,7 @@ public final class VicePatrolMultitouch {
         Class<?> inputManager = Class.forName("android.hardware.input.InputManagerGlobal");
         manager = inputManager.getMethod("getInstance").invoke(null);
         inject = inputManager.getMethod("injectInputEvent", InputEvent.class, int.class);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             PROPERTIES[i] = new MotionEvent.PointerProperties();
             PROPERTIES[i].id = i;
             PROPERTIES[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
@@ -76,6 +76,7 @@ public final class VicePatrolMultitouch {
             send(MotionEvent.ACTION_MOVE, 2); pause();
             send(MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2); active = 1; pause();
             send(MotionEvent.ACTION_UP, 1); active = 0;
+            pauseWithHeldTouches();
             System.out.println("VP_MULTI_TOUCH_INJECTION_COMPLETE");
         } finally {
             if (active > 0) {
@@ -83,4 +84,37 @@ public final class VicePatrolMultitouch {
             }
         }
     }
+    private static void pauseWithHeldTouches() throws Exception {
+        COORDS[0].x = 160; COORDS[0].y = 560;
+        COORDS[1].x = 900; COORDS[1].y = 350;
+        COORDS[2].x = 1175; COORDS[2].y = 620;
+        COORDS[3].x = 1195; COORDS[3].y = 47; // PAUSE
+        downTime = SystemClock.uptimeMillis();
+        int active = 0;
+        try {
+            send(MotionEvent.ACTION_DOWN, 1); active = 1; pause();
+            COORDS[0].y = 390;
+            send(MotionEvent.ACTION_MOVE, 1); pause();
+            send(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2); active = 2; pause();
+            send(MotionEvent.ACTION_POINTER_DOWN | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 3); active = 3; pause();
+            send(MotionEvent.ACTION_POINTER_DOWN | (3 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 4); active = 4; pause();
+            send(MotionEvent.ACTION_POINTER_UP | (3 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 4); active = 3;
+            Thread.sleep(1000);
+            COORDS[3].x = 640; COORDS[3].y = 500; // RESUME
+            send(MotionEvent.ACTION_POINTER_DOWN | (3 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 4); active = 4; pause();
+            send(MotionEvent.ACTION_POINTER_UP | (3 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 4); active = 3;
+            Thread.sleep(1000);
+            // Both stale pointers must reach the game but remain unowned.
+            COORDS[0].y = 350; COORDS[1].x = 1020;
+            send(MotionEvent.ACTION_MOVE, 3); pause();
+            send(MotionEvent.ACTION_POINTER_UP | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 3); active = 2; pause();
+            send(MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2); active = 1; pause();
+            send(MotionEvent.ACTION_UP, 1); active = 0;
+        } finally {
+            if (active > 0) {
+                try { send(MotionEvent.ACTION_CANCEL, active); } catch (Exception ignored) { }
+            }
+        }
+    }
+
 }

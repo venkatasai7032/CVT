@@ -138,6 +138,30 @@ func run_test() -> void:
 	controls._android_multi_touch_stage = 2
 	controls.reset_touches()
 	check(controls._android_multi_touch_stage == 0, "lifecycle reset invalidates staged observation")
+	# Pause while three fingers are owned, then feed their stale drags through
+	# Viewport after resuming. On desktop, invoke the debug observer explicitly.
+	touch(53, left, true)
+	drag(53, left + Vector2(0, -80), Vector2(0, -80))
+	touch(54, look_pos, true)
+	touch(55, run_pos, true)
+	check(controls._debug_capture_pause_held(), "pause observer requires all three active controls")
+	game.player.velocity = Vector3(3, 0, 4)
+	game.pause_ui.pause_game()
+	check(paused and controls._debug_pause_controls_clear(), "pause clears three owned fingers")
+	check(Vector2(game.player.velocity.x, game.player.velocity.z).length() < 0.001, "multi-touch pause clears horizontal inertia")
+	game.pause_ui.resume_game()
+	controls._debug_pause_resumed = true
+	var paused_yaw := game.pivot.rotation.y
+	drag(53, left + Vector2(0, -100), Vector2(0, -20))
+	check(not controls._debug_observe_stale_drag(53), "one stale pointer alone cannot complete observation")
+	drag(54, look_pos + Vector2(25, 0), Vector2(25, 0))
+	check(controls._debug_observe_stale_drag(54), "both stale pointer drags observed after resume")
+	check(game.pivot.rotation.y == paused_yaw and controls._debug_pause_controls_clear(), "stale drags cannot steer or move after pause")
+	check(not controls._debug_observe_stale_drag(54), "stale drag marker is one-shot")
+	touch(53, left, false)
+	touch(54, look_pos, false)
+	touch(55, run_pos, false)
+	check(not controls._debug_capture_pause_held(), "pause observer refuses missing controls")
 	var edge := Vector2(2, 719)
 	touch(15, edge, true)
 	check(controls.joystick_draw_origin() == Vector2(81, 639), "joystick visual stays within safe area")
