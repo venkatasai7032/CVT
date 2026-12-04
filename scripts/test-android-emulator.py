@@ -621,6 +621,8 @@ def exercise_emulator_landscape_rotation(
     if original_accel not in ('0', '1') or original_user not in ('0', '1', '2', '3'):
         raise RuntimeError('emulator rotation settings were not in the expected bounded format')
     settings_may_have_changed = False
+    paused_baseline = None
+    paused_for_cleanup = False
     try:
         emu.require_emulator()
         settings_may_have_changed = True
@@ -640,7 +642,24 @@ def exercise_emulator_landscape_rotation(
                 raise RuntimeError(f'game did not render a nonuniform landscape scene at requested rotation {degrees}')
             emu.require_running()
             if touch_check:
-                exercise_emulator_rotation_touch(emu, output, degrees, report)
+                paused_baseline = exercise_emulator_rotation_touch(
+                    emu, output, degrees, report)
+        if touch_check:
+            # Repeat both orientations while paused. The paused UI must stay
+            # visible and the game must not silently resume.
+            pause_emulator_game(
+                emu, output, f'{prefix}-paused-start.png', paused_baseline)
+            paused_for_cleanup = True
+            for user_rotation, degrees in ((1, 90), (3, 270)):
+                emu.require_emulator()
+                emu.run('shell', 'settings', 'put', 'system', 'user_rotation', str(user_rotation))
+                if emu.run('shell', 'settings', 'get', 'system', 'user_rotation') != str(user_rotation):
+                    raise RuntimeError('emulator did not accept the paused landscape rotation')
+                time.sleep(3)
+                wait_for_emulator_game(emu)
+                paused = emu.screenshot(output / f'{prefix}-paused-{degrees}.png')
+                require_paused_view(paused_baseline, paused)
+                emu.require_running()
     finally:
         if settings_may_have_changed:
             # A guard failure on restoration must fail loudly; never issue
@@ -653,6 +672,10 @@ def exercise_emulator_landscape_rotation(
             if (emu.run('shell', 'settings', 'get', 'system', 'accelerometer_rotation') != original_accel
                     or emu.run('shell', 'settings', 'get', 'system', 'user_rotation') != original_user):
                 raise RuntimeError('emulator rotation settings were not restored')
+    if paused_for_cleanup:
+        wait_for_emulator_game(emu)
+        resume_emulator_game(
+            emu, output, f'{restored_name}-resumed.png', paused_baseline)
     time.sleep(2)
     wait_for_emulator_game(emu)
     restored = emu.screenshot(output / f'{restored_name}.png')
@@ -660,7 +683,7 @@ def exercise_emulator_landscape_rotation(
         raise RuntimeError('game did not render after restoring emulator orientation settings')
     emu.require_running()
     if touch_check:
-        print('::notice::Disposable emulator rendered and completed pause/resume touch checks at both landscape rotations; original rotation settings restored (not a phone test).')
+        print('::notice::Disposable emulator rendered and completed pause/resume touch checks at both landscape rotations, including rotating while paused; original rotation settings restored (not a phone test).')
     else:
         print('::notice::Disposable emulator rendered under both landscape rotation settings; original rotation settings restored (not a phone test).')
 
@@ -731,12 +754,10 @@ def pause_button_center(area: tuple[int, int, int, int]) -> tuple[int, int]:
             round(y + margin_y + drawn_height / 2.0))
 
 
-def exercise_emulator_rotation_touch(
-        emu: Emulator, output: Path, degrees: int,
-        before: dict) -> None:
-    # Exercise the actual top-right pause target after rotation, then resume
-    # via Android Back. Coordinates come from the app-reported safe area, not
-    # an assumed cutout layout.
+def pause_emulator_game(
+        emu: Emulator, output: Path, name: str, before: dict) -> dict:
+    # Exercise the actual top-right pause target. Coordinates come from the
+    # app-reported safe area, not an assumed cutout layout.
     areas = read_safe_area_markers(emu)
     area = areas[-1] if areas else (0, 0, 1280, 720)
     require_valid_safe_area(area, before['width'], before['height'], 'rotation-touch')
@@ -745,13 +766,28 @@ def exercise_emulator_rotation_touch(
     emu.run('shell', 'input', 'touchscreen', 'tap', str(tap_x), str(tap_y))
     time.sleep(2)
     emu.require_running()
-    paused = emu.screenshot(output / f'rotation-{degrees}-paused.png')
+    paused = emu.screenshot(output / f'{name}.png')
     require_paused_view(before, paused)
+    return paused
+
+
+def resume_emulator_game(
+        emu: Emulator, output: Path, name: str, before: dict) -> dict:
     emu.run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     time.sleep(2)
     emu.require_running()
-    resumed = emu.screenshot(output / f'rotation-{degrees}-resumed.png')
+    resumed = emu.screenshot(output / f'{name}.png')
     require_resumed_view(before, resumed)
+    return resumed
+
+
+def exercise_emulator_rotation_touch(
+        emu: Emulator, output: Path, degrees: int,
+        before: dict) -> dict:
+    pause_emulator_game(
+        emu, output, f'rotation-{degrees}-paused', before)
+    return resume_emulator_game(
+        emu, output, f'rotation-{degrees}-resumed', before)
 
 
 CUTOUT_OVERLAY_PREFIX = 'com.android.internal.display.cutout.emulation.'

@@ -228,6 +228,7 @@ class EmulatorRotationTests(unittest.TestCase):
             self.calls, self.guards, self.fail_guard = [], 0, fail_guard
             self.accel, self.user = '1', '0'
             self.bad_screenshot, self.ignore_restore = bad_screenshot, ignore_restore
+            self.paused = False
         def require_emulator(self):
             self.guards += 1
             self.calls.append(('guard',))
@@ -244,10 +245,16 @@ class EmulatorRotationTests(unittest.TestCase):
                 if key == 'accelerometer_rotation': self.accel = value
                 else: self.user = value
                 return ''
+            if args[:3] == ('shell', 'input', 'touchscreen'):
+                self.paused = True
+            elif args[:3] == ('shell', 'input', 'keyevent'):
+                self.paused = False
             return ''
         def screenshot(self, path):
             self.calls.append(('screenshot', str(path)))
-            return {'width': 1280, 'height': 720, 'colors': 20 if not self.bad_screenshot else 1}
+            return {'width': 1280, 'height': 720,
+                    'colors': 20 if not self.bad_screenshot else 1,
+                    'mean': 0.2 if self.paused else 0.5}
 
     def test_rotation_requests_switch_both_directions_and_restore_settings(self):
         fake = self.Fake()
@@ -265,6 +272,25 @@ class EmulatorRotationTests(unittest.TestCase):
         self.assertTrue(any('rotation-90.png' in path for path in screenshots))
         self.assertTrue(any('rotation-270.png' in path for path in screenshots))
         self.assertTrue(any('landscape-restored.png' in path for path in screenshots))
+
+    def test_rotation_also_checks_paused_orientations(self):
+        fake = self.Fake()
+        with patch.object(smoke.time, 'sleep'), redirect_stdout(io.StringIO()):
+            smoke.exercise_emulator_landscape_rotation(
+                fake, Path('/tmp/unused'), touch_check=True)
+        taps = [call for call in fake.calls
+                if call[:3] == ('shell', 'input', 'touchscreen')]
+        backs = [call for call in fake.calls
+                 if call[:3] == ('shell', 'input', 'keyevent')]
+        self.assertEqual(len(taps), 3)
+        self.assertEqual(len(backs), 3)
+        screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
+        for name in ('landscape-rotation-paused-90.png',
+                     'landscape-rotation-paused-270.png',
+                     'landscape-restored-resumed.png'):
+            self.assertTrue(any(name in path for path in screenshots), name)
+        self.assertFalse(fake.paused)
+        self.assertEqual((fake.accel, fake.user), ('1', '0'))
 
     def test_refuses_unknown_settings_and_guard_failures(self):
         for accel, user in [('2', '0'), ('1', '9')]:
