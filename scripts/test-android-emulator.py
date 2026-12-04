@@ -728,9 +728,7 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
         emu.require_emulator()
         if not read_emulator_cutout_overlays(emu).get(target, False):
             raise RuntimeError('emulator did not enable the simulated display cutout')
-        print('::notice::Simulated cutout overlay enabled; cold-launching the game.')
         relaunch_emulator_game(emu)
-        print('::notice::Game is focused under the simulated cutout; checking rotations.')
         report = emu.screenshot(output / '13-cutout.png')
         if report['width'] <= report['height'] or report['colors'] < 8:
             raise RuntimeError('game did not render a nonuniform landscape scene under simulated cutout')
@@ -741,7 +739,6 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
     finally:
         if mutation_attempted:
             restore_emulator_cutout_overlays(emu, original, target)
-    print('::notice::Simulated cutout overlay restored; cold-launching the game.')
     relaunch_emulator_game(emu)
     restored = emu.screenshot(output / '16-cutout-restored.png')
     if restored['width'] <= restored['height'] or restored['colors'] < 8:
