@@ -839,3 +839,26 @@ class EmulatorRelaunchTests(unittest.TestCase):
         fake = self.Fake(launch='Error: activity not started')
         with self.assertRaisesRegex(RuntimeError, 'did not report success'):
             smoke.relaunch_emulator_game(fake)
+
+
+class FailureDiagnosticsTests(unittest.TestCase):
+    def test_log_command_failures_do_not_abort_remaining_diagnostics(self):
+        class Fake:
+            def require_emulator(self):
+                pass
+
+            def run(self, *args, **kwargs):
+                if args[0] == 'logcat':
+                    raise RuntimeError('log unavailable')
+                return ''
+
+        with tempfile.TemporaryDirectory() as tmp:
+            screenshot = Path(tmp) / 'last.png'
+            screenshot.write_bytes(png())
+            with patch.object(smoke, 'Emulator', return_value=Fake()), \
+                    redirect_stdout(io.StringIO()) as output:
+                smoke.failure_diagnostics('adb', screenshot)
+        text = output.getvalue()
+        self.assertIn('Emulator-only Godot first', text)
+        self.assertIn('Emulator-only engine log unavailable: log unavailable', text)
+        self.assertIn('game process present', text)

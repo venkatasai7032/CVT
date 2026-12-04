@@ -290,9 +290,9 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
             print('::notice::Last emulator screenshot %dx%d, center colors %d, mean %.3f' % (report['width'], report['height'], report['colors'], report['mean']))
             if has_thumb:
                 emit_thumb(report['thumbnail'])
-        def diagnostic_log(label: str, *args: str) -> str:
+        def diagnostic_log(label: str, *args: str, timeout: int = 40) -> str:
             try:
-                return emu.run(*args)
+                return emu.run(*args, timeout=timeout)
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
                 print(f'::notice::Emulator-only {label} unavailable: {str(exc)[:140]}')
                 return ''
