@@ -111,6 +111,33 @@ func run_test() -> void:
 	touch(13, run_pos, false)
 	await process_frame
 	check(controls.movement == Vector2.ZERO and not controls.sprinting, "release clears touches")
+	# Exercise the Android-debug observation state on synthetic events. The
+	# marker helper is normally called only on Android debug builds.
+	touch(50, left, true)
+	drag(50, left + Vector2(0, -80), Vector2(0, -80))
+	touch(51, look_pos, true)
+	touch(52, run_pos, true)
+	check(controls._multi_touch_debug_look(51, Vector2(10, 0)) == "VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN", "three active controls start debug observation")
+	check(controls._multi_touch_debug_look(51, Vector2(10, 0)).is_empty(), "holding RUN cannot report its release")
+	touch(52, run_pos, false)
+	check(controls._multi_touch_debug_look(50, Vector2(10, 0)).is_empty(), "wrong finger cannot report surviving look")
+	check(controls._multi_touch_debug_look(51, Vector2.ZERO).is_empty(), "zero look cannot report surviving look")
+	check(controls._multi_touch_debug_look(51, Vector2(10, 0)) == "VP_ANDROID_MULTI_TOUCH_AFTER_RUN_RELEASE", "look and deflected movement survive RUN release")
+	touch(51, look_pos, false)
+	check(controls._multi_touch_debug_release(true, false, false) == "VP_ANDROID_MULTI_TOUCH_AFTER_LOOK_RELEASE", "movement survives look release")
+	touch(50, left, false)
+	check(controls._multi_touch_debug_release(false, true, false) == "VP_ANDROID_MULTI_TOUCH_ALL_RELEASED", "all controls neutral after final release")
+	check(controls._multi_touch_debug_release(false, true, false).is_empty(), "completion marker emitted only once")
+	controls._multi_touch_debug_release(false, false, true)
+	check(controls._android_multi_touch_stage == 4, "cancel after completion cannot restart marker sequence")
+	controls._android_multi_touch_stage = 1
+	controls._multi_touch_debug_release(false, true, false)
+	check(controls._android_multi_touch_stage == 0, "early movement release invalidates observation")
+	controls._android_multi_touch_stage = 2
+	check(controls._multi_touch_debug_release(true, false, true).is_empty() and controls._android_multi_touch_stage == 0, "canceled touch resets observation")
+	controls._android_multi_touch_stage = 2
+	controls.reset_touches()
+	check(controls._android_multi_touch_stage == 0, "lifecycle reset invalidates staged observation")
 	var edge := Vector2(2, 719)
 	touch(15, edge, true)
 	check(controls.joystick_draw_origin() == Vector2(81, 639), "joystick visual stays within safe area")

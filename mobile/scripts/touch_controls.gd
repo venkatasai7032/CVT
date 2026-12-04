@@ -26,7 +26,7 @@ var safe_rect := Rect2()
 var exclusion_rect := Rect2()
 var _screen_transform := Transform2D.IDENTITY
 # Non-sensitive, once-per-session Android debug smoke marker only.
-var _android_multi_touch_reported := false
+var _android_multi_touch_stage := 0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -82,6 +82,9 @@ func set_pause_exclusion(rect: Rect2) -> void:
 	queue_redraw()
 
 func reset_touches() -> void:
+	# A lifecycle/layout cancellation cannot satisfy a staged release test.
+	if _android_multi_touch_stage < 4:
+		_android_multi_touch_stage = 0
 	joystick_finger = -1
 	look_finger = -1
 	sprint_finger = -1
@@ -146,6 +149,30 @@ func joystick_draw_offset() -> Vector2:
 func _simultaneous_gameplay_look(index: int, relative: Vector2) -> bool:
 	return index == look_finger and look_finger >= 0 and joystick_finger >= 0 and sprint_finger >= 0 and joystick_finger != look_finger and joystick_finger != sprint_finger and look_finger != sprint_finger and sprinting and movement.length() > 0.15 and relative.length() > 0.01
 
+# Android debug-only observation state. Each transition follows actual game
+# state after an input event; no coordinates or finger IDs are logged.
+func _multi_touch_debug_look(index: int, relative: Vector2) -> String:
+	if _android_multi_touch_stage == 0 and _simultaneous_gameplay_look(index, relative):
+		_android_multi_touch_stage = 1
+		return "VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN"
+	if _android_multi_touch_stage == 1 and index == look_finger and look_finger >= 0 and joystick_finger >= 0 and look_finger != joystick_finger and sprint_finger == -1 and not sprinting and movement.length() > 0.15 and relative.length() > 0.01:
+		_android_multi_touch_stage = 2
+		return "VP_ANDROID_MULTI_TOUCH_AFTER_RUN_RELEASE"
+	return ""
+
+func _multi_touch_debug_release(released_look: bool, released_move: bool, canceled: bool) -> String:
+	if canceled or (_android_multi_touch_stage == 1 and (released_look or released_move)) or (_android_multi_touch_stage == 2 and released_move):
+		if _android_multi_touch_stage < 4:
+			_android_multi_touch_stage = 0
+		return ""
+	if _android_multi_touch_stage == 2 and released_look and look_finger == -1 and joystick_finger >= 0 and movement.length() > 0.15 and sprint_finger == -1 and not sprinting:
+		_android_multi_touch_stage = 3
+		return "VP_ANDROID_MULTI_TOUCH_AFTER_LOOK_RELEASE"
+	if _android_multi_touch_stage == 3 and released_move and joystick_finger == -1 and look_finger == -1 and sprint_finger == -1 and movement == Vector2.ZERO and not sprinting:
+		_android_multi_touch_stage = 4
+		return "VP_ANDROID_MULTI_TOUCH_ALL_RELEASED"
+	return ""
+
 func _input(event: InputEvent) -> void:
 	_check_screen_transform()
 	if event is InputEventScreenTouch:
@@ -165,6 +192,8 @@ func _input(event: InputEvent) -> void:
 			elif touch.position.x >= movement_zone().end.x + CONTROL_GAP * control_scale() / 2.0 and look_finger == -1:
 				look_finger = touch.index
 		else:
+			var released_look := touch.index == look_finger and look_finger >= 0
+			var released_move := touch.index == joystick_finger and joystick_finger >= 0
 			if touch.index == joystick_finger:
 				joystick_finger = -1
 				movement = Vector2.ZERO
@@ -177,6 +206,10 @@ func _input(event: InputEvent) -> void:
 			if touch.index == sprint_finger:
 				sprint_finger = -1
 				sprinting = false
+			if OS.has_feature("android") and OS.is_debug_build():
+				var release_marker := _multi_touch_debug_release(released_look, released_move, touch.canceled)
+				if not release_marker.is_empty():
+					print(release_marker)
 		queue_redraw()
 	elif event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
@@ -186,9 +219,10 @@ func _input(event: InputEvent) -> void:
 			queue_redraw()
 		elif drag.index == look_finger:
 			look_changed.emit(drag.relative)
-			if not _android_multi_touch_reported and OS.has_feature("android") and OS.is_debug_build() and _simultaneous_gameplay_look(drag.index, drag.relative):
-				_android_multi_touch_reported = true
-				print("VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN")
+			if OS.has_feature("android") and OS.is_debug_build():
+				var look_marker := _multi_touch_debug_look(drag.index, drag.relative)
+				if not look_marker.is_empty():
+					print(look_marker)
 
 func _draw() -> void:
 	var origin := joystick_draw_origin()

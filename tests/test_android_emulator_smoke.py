@@ -313,7 +313,9 @@ class FrameworkMultitouchTests(unittest.TestCase):
             fake = self.Fake()
             with redirect_stdout(io.StringIO()), patch.object(smoke, 'wait_for_marker') as marker:
                 smoke.exercise_emulator_multitouch(fake, dex)
-            marker.assert_called_once_with(fake, 'VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN', timeout=30)
+            self.assertEqual([call.args[1] for call in marker.call_args_list], [
+                'VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN', 'VP_ANDROID_MULTI_TOUCH_AFTER_RUN_RELEASE',
+                'VP_ANDROID_MULTI_TOUCH_AFTER_LOOK_RELEASE', 'VP_ANDROID_MULTI_TOUCH_ALL_RELEASED'])
             self.assertEqual(fake.calls[0:2], [('guard',), ('focused',)])
             self.assertIn(('shell', 'rm', '-f', '/data/local/tmp/vice-patrol-ci-multitouch.dex'), fake.calls)
             self.assertEqual(sum(call == ('guard',) for call in fake.calls), 3)
@@ -342,7 +344,7 @@ class FrameworkMultitouchTests(unittest.TestCase):
             dex = Path(temp) / 'fixture.dex'
             dex.write_bytes(b'fixture')
             fake = self.Fake()
-            with patch.object(smoke, 'wait_for_marker', side_effect=RuntimeError('marker missing')):
+            with patch.object(smoke, 'wait_for_marker', side_effect=[None, RuntimeError('marker missing')]):
                 with self.assertRaisesRegex(RuntimeError, 'marker missing'):
                     smoke.exercise_emulator_multitouch(fake, dex)
             self.assertIn(('shell', 'rm', '-f', '/data/local/tmp/vice-patrol-ci-multitouch.dex'), fake.calls)

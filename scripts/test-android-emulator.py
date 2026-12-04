@@ -346,8 +346,10 @@ def exercise_emulator_multitouch(emu: Emulator, dex: Path) -> None:
         raise RuntimeError('CI multitouch injector DEX missing')
     emu.require_emulator()
     emu.require_running()
-    marker = 'VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN'
-    if marker in emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30):
+    markers = ('VP_ANDROID_MULTI_TOUCH_LOOK_MOVE_RUN', 'VP_ANDROID_MULTI_TOUCH_AFTER_RUN_RELEASE',
+               'VP_ANDROID_MULTI_TOUCH_AFTER_LOOK_RELEASE', 'VP_ANDROID_MULTI_TOUCH_ALL_RELEASED')
+    old_log = emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30)
+    if any(marker in old_log for marker in markers):
         raise RuntimeError('multi-touch marker was present before injection')
     remote = '/data/local/tmp/vice-patrol-ci-multitouch.dex'
     try:
@@ -359,9 +361,10 @@ def exercise_emulator_multitouch(emu: Emulator, dex: Path) -> None:
         if 'VP_MULTI_TOUCH_INJECTION_COMPLETE' not in result.splitlines():
             error = re.search(r'\bVP_MULTI_TOUCH_FAILURE_[A-Za-z0-9_]{1,64}\b', result)
             raise RuntimeError('multi-touch injector did not complete' + (': ' + error.group(0) if error else ''))
-        wait_for_marker(emu, marker, timeout=30)
+        for marker in markers:
+            wait_for_marker(emu, marker, timeout=30)
         emu.require_running()
-        print('::notice::Android emulator framework-injected three-pointer move/look/RUN marker passed (not physical touchscreen evidence).')
+        print('::notice::Emulator framework-injected move/look/RUN and RUN-look-move release checks passed (not physical touchscreen evidence).')
     finally:
         try:
             emu.require_emulator()

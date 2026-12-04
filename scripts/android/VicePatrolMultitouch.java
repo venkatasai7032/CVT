@@ -71,6 +71,9 @@ public final class VicePatrolMultitouch {
             COORDS[1].x = 1020;
             send(MotionEvent.ACTION_MOVE, 3); pause();
             send(MotionEvent.ACTION_POINTER_UP | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 3); active = 2; pause();
+            // Look must still work while the joystick remains deflected after RUN releases.
+            COORDS[1].x = 970;
+            send(MotionEvent.ACTION_MOVE, 2); pause();
             send(MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2); active = 1; pause();
             send(MotionEvent.ACTION_UP, 1); active = 0;
             System.out.println("VP_MULTI_TOUCH_INJECTION_COMPLETE");
