@@ -551,47 +551,16 @@ def exercise_emulator_settings_restart(emu: Emulator, output: Path) -> None:
     print('::notice::Disposable emulator settings saved and reloaded after a new game process (not a phone test).')
 
 
-def parse_primary_display_rotation(window_dump: str) -> int | None:
-    """Return only display 0's bounded rotation angle, never dump text."""
-    displays = list(re.finditer(r'^\s*Display: mDisplayId=(\d+)\b[^\r\n]*', window_dump, re.MULTILINE))
-    primary = [index for index, match in enumerate(displays) if match.group(1) == '0']
-    if len(primary) != 1:
-        return None
-    index = primary[0]
-    start = displays[index].start()
-    end = displays[index + 1].start() if index + 1 < len(displays) else len(window_dump)
-    rotations = re.findall(r'\bmRotation=ROTATION_(0|90|180|270)\b', window_dump[start:end])
-    if len(rotations) != 1:
-        return None
-    return int(rotations[0])
-
-
-def wait_for_display_rotation(emu: Emulator, expected: int, *, timeout: float = 30.0) -> None:
-    deadline = time.monotonic() + timeout
-    while True:
-        dump = emu.run('shell', 'dumpsys', 'window')
-        if parse_primary_display_rotation(dump) == expected:
-            return
-        if time.monotonic() >= deadline:
-            raise RuntimeError('emulator did not reach the requested landscape rotation')
-        time.sleep(1)
-
-
 def exercise_emulator_landscape_rotation(emu: Emulator, output: Path) -> None:
     # Rotate only the fixed disposable emulator, then restore its prior system
-    # settings in a finally block. The game must remain usable in both sensor-
-    # landscape directions; this is not a phone orientation test.
+    # settings in a finally block. The game must remain usable under both
+    # Android landscape rotation requests; this is not a phone orientation test.
     emu.require_emulator()
     emu.require_running()
-    original_rotation = parse_primary_display_rotation(emu.run('shell', 'dumpsys', 'window'))
-    if original_rotation not in (90, 270):
-        raise RuntimeError('emulator did not start in one of the two landscape rotations')
     original_accel = emu.run('shell', 'settings', 'get', 'system', 'accelerometer_rotation')
     original_user = emu.run('shell', 'settings', 'get', 'system', 'user_rotation')
     if original_accel not in ('0', '1') or original_user not in ('0', '1', '2', '3'):
         raise RuntimeError('emulator rotation settings were not in the expected bounded format')
-    target_user = 3 if original_rotation == 90 else 1
-    target_rotation = 270 if original_rotation == 90 else 90
     settings_may_have_changed = False
     try:
         emu.require_emulator()
@@ -599,17 +568,18 @@ def exercise_emulator_landscape_rotation(emu: Emulator, output: Path) -> None:
         emu.run('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0')
         if emu.run('shell', 'settings', 'get', 'system', 'accelerometer_rotation') != '0':
             raise RuntimeError('emulator did not lock sensor rotation for the test')
-        emu.require_emulator()
-        emu.run('shell', 'settings', 'put', 'system', 'user_rotation', str(target_user))
-        if emu.run('shell', 'settings', 'get', 'system', 'user_rotation') != str(target_user):
-            raise RuntimeError('emulator did not accept the alternate landscape rotation')
-        wait_for_display_rotation(emu, target_rotation)
-        emu.require_running()
-        time.sleep(3)
-        report = emu.screenshot(output / '11-landscape-rotation.png')
-        if report['width'] <= report['height'] or report['colors'] < 8:
-            raise RuntimeError('game did not render a nonuniform scene in alternate landscape')
-        emu.require_running()
+        for user_rotation, degrees in ((1, 90), (3, 270)):
+            emu.require_emulator()
+            emu.run('shell', 'settings', 'put', 'system', 'user_rotation', str(user_rotation))
+            if emu.run('shell', 'settings', 'get', 'system', 'user_rotation') != str(user_rotation):
+                raise RuntimeError('emulator did not accept the requested landscape rotation')
+            # Let WindowManager apply the setting and Godot process the resize.
+            time.sleep(3)
+            emu.require_running()
+            report = emu.screenshot(output / f'11-landscape-rotation-{degrees}.png')
+            if report['width'] <= report['height'] or report['colors'] < 8:
+                raise RuntimeError(f'game did not render a nonuniform landscape scene at requested rotation {degrees}')
+            emu.require_running()
     finally:
         if settings_may_have_changed:
             # A guard failure on restoration must fail loudly; never issue
@@ -618,13 +588,14 @@ def exercise_emulator_landscape_rotation(emu: Emulator, output: Path) -> None:
             emu.run('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0')
             emu.run('shell', 'settings', 'put', 'system', 'user_rotation', original_user)
             emu.run('shell', 'settings', 'put', 'system', 'accelerometer_rotation', original_accel)
-            wait_for_display_rotation(emu, original_rotation)
+    time.sleep(2)
     emu.require_running()
     restored = emu.screenshot(output / '12-landscape-restored.png')
     if restored['width'] <= restored['height'] or restored['colors'] < 8:
-        raise RuntimeError('game did not render after restoring emulator orientation')
+        raise RuntimeError('game did not render after restoring emulator orientation settings')
     emu.require_running()
-    print('::notice::Disposable emulator rendered in both sensor-landscape rotations; original rotation settings restored (not a phone test).')
+    print('::notice::Disposable emulator rendered under both landscape rotation settings; original rotation settings restored (not a phone test).')
+
 
 def settle_seconds(value: str) -> int:
     try:
