@@ -659,6 +659,49 @@ def exercise_emulator_landscape_rotation(
     print('::notice::Disposable emulator rendered under both landscape rotation settings; original rotation settings restored (not a phone test).')
 
 
+SAFE_AREA_MARKER = 'VP_ANDROID_SAFE_AREA'
+SAFE_AREA_PATTERN = re.compile(
+    r'\b' + re.escape(SAFE_AREA_MARKER) + r' (-?\d{1,5}) (-?\d{1,5}) (-?\d{1,5}) (-?\d{1,5})(?![\d-])')
+
+
+def parse_safe_area_markers(log: str) -> list[tuple[int, int, int, int]]:
+    # Parse only the debug build's bounded canvas-geometry marker. Never
+    # forward the log line itself into an annotation.
+    areas = []
+    for line in log.splitlines():
+        match = SAFE_AREA_PATTERN.search(line)
+        if match:
+            areas.append(tuple(int(value) for value in match.groups()))
+    return areas
+
+
+def read_safe_area_markers(emu: Emulator) -> list[tuple[int, int, int, int]]:
+    return parse_safe_area_markers(
+        emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30))
+
+
+def wait_for_safe_area_marker(
+        emu: Emulator, previous_count: int,
+        *, timeout: float = 60.0) -> tuple[tuple[int, int, int, int], int]:
+    deadline = time.monotonic() + timeout
+    while True:
+        emu.require_running()
+        areas = read_safe_area_markers(emu)
+        if len(areas) > previous_count:
+            return areas[-1], len(areas)
+        if time.monotonic() >= deadline:
+            raise RuntimeError('fresh Android safe-area marker not observed')
+        time.sleep(2)
+
+
+def require_valid_safe_area(
+        area: tuple[int, int, int, int], width: int, height: int,
+        label: str) -> None:
+    x, y, w, h = area
+    if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > width or y + h > height:
+        raise RuntimeError(f'{label} safe area was outside the rendered landscape viewport')
+
+
 CUTOUT_OVERLAY_PREFIX = 'com.android.internal.display.cutout.emulation.'
 CUTOUT_OVERLAY_PATTERN = re.compile(
     r'^\[([ xX])\]\s+(' + re.escape(CUTOUT_OVERLAY_PREFIX) + r'[a-z0-9_]+)$')
@@ -720,31 +763,51 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
         print('::warning::Disposable emulator image exposes no recognized cutout emulation overlay; simulated cutout check skipped (not a phone test).')
         return False
     target = choose_cutout_emulation(original)
+    baseline_areas = read_safe_area_markers(emu)
+    if baseline_areas:
+        baseline_area = baseline_areas[-1]
+    else:
+        baseline_area, _ = wait_for_safe_area_marker(emu, 0)
     emu.require_emulator()
     mutation_attempted = False
+    pre_cutout_count = 0
+    pre_restore_count = 0
     try:
+        # Count only markers produced after this point, so an earlier resume
+        # or rotation cannot masquerade as the cutout/restored measurement.
+        pre_cutout_count = len(read_safe_area_markers(emu))
         mutation_attempted = True
         emu.run('shell', 'cmd', 'overlay', 'enable-exclusive', '--category', target)
         emu.require_emulator()
         if not read_emulator_cutout_overlays(emu).get(target, False):
             raise RuntimeError('emulator did not enable the simulated display cutout')
         relaunch_emulator_game(emu)
+        cutout_area, _ = wait_for_safe_area_marker(emu, pre_cutout_count)
         report = emu.screenshot(output / '13-cutout.png')
         if report['width'] <= report['height'] or report['colors'] < 8:
             raise RuntimeError('game did not render a nonuniform landscape scene under simulated cutout')
+        require_valid_safe_area(baseline_area, report['width'], report['height'], 'baseline')
+        require_valid_safe_area(cutout_area, report['width'], report['height'], 'simulated-cutout')
+        if cutout_area == baseline_area:
+            raise RuntimeError('simulated cutout did not change the game safe area')
         emu.require_running()
         exercise_emulator_landscape_rotation(
             emu, output, prefix='14-cutout-rotation',
             restored_name='15-cutout-landscape-restored')
+        pre_restore_count = len(read_safe_area_markers(emu))
     finally:
         if mutation_attempted:
             restore_emulator_cutout_overlays(emu, original, target)
     relaunch_emulator_game(emu)
+    restored_area, _ = wait_for_safe_area_marker(emu, pre_restore_count)
     restored = emu.screenshot(output / '16-cutout-restored.png')
     if restored['width'] <= restored['height'] or restored['colors'] < 8:
         raise RuntimeError('game did not render after restoring emulator cutout overlays')
+    require_valid_safe_area(restored_area, restored['width'], restored['height'], 'restored')
+    if restored_area != baseline_area:
+        raise RuntimeError('game safe area did not return to baseline after cutout restoration')
     emu.require_running()
-    print('::notice::Disposable emulator cold-launched and rendered under a simulated cutout at both landscape rotations; original cutout overlay state restored (not a phone test).')
+    print('::notice::Disposable emulator cutout safe area changed from %s to %s and restored at both landscape rotations; original overlay state restored (not a phone test).' % (baseline_area, cutout_area))
     return True
 
 

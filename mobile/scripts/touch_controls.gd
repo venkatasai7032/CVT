@@ -6,6 +6,7 @@ signal layout_changed
 signal exclusion_changed
 signal touches_canceled
 signal movement_canceled
+const SAFE_AREA_MARKER := "VP_ANDROID_SAFE_AREA"
 var movement := Vector2.ZERO
 var sprinting := false
 var joystick_finger := -1
@@ -67,12 +68,23 @@ func _check_screen_transform() -> void:
 	if get_viewport().get_screen_transform() != _screen_transform:
 		refresh_layout()
 
+# Integer canvas-pixel layout observation for the disposable Android smoke.
+# This is geometry only, not a touch coordinate or device identifier.
+static func format_safe_area_marker(safe: Rect2) -> String:
+	return "%s %d %d %d %d" % [
+		SAFE_AREA_MARKER, roundi(safe.position.x), roundi(safe.position.y),
+		roundi(safe.size.x), roundi(safe.size.y),
+	]
+
+
 func refresh_layout() -> void:
 	_screen_transform = get_viewport().get_screen_transform()
 	reset_touches()
 	safe_rect = MobileSafeArea.current(get_viewport())
 	layout_changed.emit()
 	queue_redraw()
+	if OS.has_feature("android") and OS.is_debug_build():
+		print(format_safe_area_marker(safe_rect))
 
 # PAUSE geometry participates in the movement/RUN layout. If it changes
 # independently of the safe area, old gameplay touches must not keep using

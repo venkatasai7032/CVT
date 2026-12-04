@@ -648,15 +648,18 @@ class EmulatorCutoutTests(unittest.TestCase):
 
     class Fake:
         def __init__(self, *, overlays=None, list_fails=False, enable_fails=False,
-                     disable_ignored=False, fail_guard=0):
+                     disable_ignored=False, fail_guard=0, changes_safe_area=True):
             self.overlays = dict(overlays if overlays is not None else {
                 EmulatorCutoutTests.corner: False,
                 EmulatorCutoutTests.tall: False,
             })
             self.list_fails, self.enable_fails = list_fails, enable_fails
             self.disable_ignored, self.fail_guard = disable_ignored, fail_guard
+            self.changes_safe_area = changes_safe_area
             self.calls, self.guards = [], 0
             self.accel, self.user = '1', '0'
+            self.safe_area = (0, 0, 1280, 720)
+            self.safe_area_log = []
 
         def require_emulator(self):
             self.guards += 1
@@ -678,6 +681,11 @@ class EmulatorCutoutTests(unittest.TestCase):
                 else:
                     self.user = value
                 return ''
+            if args[0] == 'logcat':
+                self.safe_area_log.append(self.safe_area)
+                return '\n'.join(
+                    'I/godot: VP_ANDROID_SAFE_AREA %d %d %d %d' % area
+                    for area in self.safe_area_log)
             if args[:3] == ('shell', 'cmd', 'overlay'):
                 if args[3] == 'list':
                     if self.list_fails:
@@ -693,10 +701,14 @@ class EmulatorCutoutTests(unittest.TestCase):
                         raise RuntimeError('unknown overlay')
                     for package in self.overlays:
                         self.overlays[package] = package == target
+                    if self.changes_safe_area:
+                        self.safe_area = (0, 0, 1280, 680)
                     return ''
                 if args[3] == 'disable':
                     if not self.disable_ignored and args[-1] in self.overlays:
                         self.overlays[args[-1]] = False
+                    if not self.disable_ignored:
+                        self.safe_area = (0, 0, 1280, 720)
                     return ''
             return ''
 
@@ -711,7 +723,7 @@ class EmulatorCutoutTests(unittest.TestCase):
                 redirect_stdout(io.StringIO()) as output:
             self.assertTrue(smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused')))
         self.assertEqual(relaunch.call_count, 2)
-        self.assertIn('simulated cutout', output.getvalue())
+        self.assertIn('safe area changed', output.getvalue())
         self.assertTrue(all(not enabled for enabled in fake.overlays.values()))
         self.assertEqual((fake.accel, fake.user), ('1', '0'))
         self.assertIn(
@@ -800,6 +812,40 @@ class EmulatorGameWaitTests(unittest.TestCase):
         with patch.object(smoke.time, 'monotonic', side_effect=[100, 131]):
             with self.assertRaisesRegex(RuntimeError, 'process absent'):
                 smoke.wait_for_emulator_game(Missing(), timeout=30)
+
+
+class SafeAreaMarkerTests(unittest.TestCase):
+    def test_parser_accepts_only_bounded_geometry(self):
+        log = '\n'.join((
+            'I/godot: VP_ANDROID_SAFE_AREA 0 0 1280 720',
+            'I/godot: VP_ANDROID_SAFE_AREA -1 2 3 4 trailing data',
+            'I/godot: VP_ANDROID_SAFE_AREA 1 2 3 999999',
+            'I/godot: unrelated private text',
+        ))
+        self.assertEqual(
+            smoke.parse_safe_area_markers(log),
+            [(0, 0, 1280, 720), (-1, 2, 3, 4)])
+        smoke.require_valid_safe_area((0, 0, 1280, 720), 1280, 720, 'baseline')
+        smoke.require_valid_safe_area((20, 10, 1240, 680), 1280, 720, 'cutout')
+        for area in ((-1, 0, 10, 10), (0, 0, 0, 10),
+                     (0, 0, 1281, 720), (0, 0, 1280, 721)):
+            with self.assertRaisesRegex(RuntimeError, 'outside'):
+                smoke.require_valid_safe_area(area, 1280, 720, 'invalid')
+
+    def test_cutout_must_change_safe_area_and_restore_it(self):
+        fake = EmulatorCutoutTests.Fake()
+        with patch.object(smoke.time, 'sleep'), \
+                patch.object(smoke, 'relaunch_emulator_game'), \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertTrue(smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused')))
+        self.assertIn('(0, 0, 1280, 720)', output.getvalue())
+        self.assertIn('(0, 0, 1280, 680)', output.getvalue())
+        fake = EmulatorCutoutTests.Fake(changes_safe_area=False)
+        with patch.object(smoke.time, 'sleep'), \
+                patch.object(smoke, 'relaunch_emulator_game'), \
+                self.assertRaisesRegex(RuntimeError, 'did not change'):
+            smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused'))
+        self.assertTrue(all(not enabled for enabled in fake.overlays.values()))
 
 
 class EmulatorRelaunchTests(unittest.TestCase):

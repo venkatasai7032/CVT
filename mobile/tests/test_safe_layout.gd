@@ -24,6 +24,7 @@ func within(inner: Rect2, outer: Rect2) -> bool:
 	return inner.position.x >= outer.position.x - 0.01 and inner.position.y >= outer.position.y - 0.01 and inner.end.x <= outer.end.x + 0.01 and inner.end.y <= outer.end.y + 0.01
 
 func run_test() -> void:
+	check(TouchControls.format_safe_area_marker(Rect2(1.4, 2.6, 1277.2, 655.5)) == "VP_ANDROID_SAFE_AREA 1 3 1277 656", "safe-area marker is bounded integer canvas geometry")
 	root.size = Vector2i(1280, 720)
 	var game := (load("res://scenes/main.tscn") as PackedScene).instantiate() as VicePatrolGame
 	var test_path := "user://vice-patrol-layout-settings-test.cfg"
