@@ -290,9 +290,15 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
             print('::notice::Last emulator screenshot %dx%d, center colors %d, mean %.3f' % (report['width'], report['height'], report['colors'], report['mean']))
             if has_thumb:
                 emit_thumb(report['thumbnail'])
-        log = emu.run('logcat', '-d', '-v', 'brief', '-t', '10000', timeout=40)
-        engine = emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=40)
-        crash = emu.run('logcat', '-b', 'crash', '-d', '-v', 'brief', '-t', '1000', timeout=40)
+        def diagnostic_log(label: str, *args: str) -> str:
+            try:
+                return emu.run(*args)
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+                print(f'::notice::Emulator-only {label} unavailable: {str(exc)[:140]}')
+                return ''
+        log = diagnostic_log('system log', 'logcat', '-d', '-v', 'brief', '-t', '10000', timeout=40)
+        engine = diagnostic_log('engine log', 'logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=40)
+        crash = diagnostic_log('crash log', 'logcat', '-b', 'crash', '-d', '-v', 'brief', '-t', '1000', timeout=40)
         engine_lines = engine.splitlines()
         crash_lines = crash.splitlines()
         groups = {
@@ -306,6 +312,11 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
         for label, lines in groups.items():
             safe = ' | '.join(''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')[:280] for line in lines)
             print(f'::notice::Emulator-only {label}: {safe[:6000] or "no matching entries"}')
+        try:
+            emu.run('shell', 'pidof', PACKAGE)
+            print('::notice::Emulator-only game process present at failure diagnostics')
+        except RuntimeError:
+            print('::notice::Emulator-only game process absent at failure diagnostics')
     except (RuntimeError, OSError, ValueError, zlib.error, subprocess.TimeoutExpired):
         print('::warning::Emulator failure diagnostics unavailable')
 
@@ -556,11 +567,18 @@ def wait_for_emulator_game(emu: Emulator, timeout: int = 60) -> None:
     # activity. Poll through transient process/focus absence instead of
     # treating a mid-relaunch snapshot as a game crash.
     deadline = time.monotonic() + timeout
+    last_state = ''
     while True:
         try:
             emu.require_running()
+            if last_state:
+                print('::notice::Emulator game became focused after a configuration relaunch.')
             return
-        except RuntimeError:
+        except RuntimeError as exc:
+            state = str(exc)[:140]
+            if state != last_state:
+                print(f'::notice::Waiting for emulator game: {state}')
+                last_state = state
             if time.monotonic() >= deadline:
                 raise
             time.sleep(2)
@@ -692,8 +710,10 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
         if not read_emulator_cutout_overlays(emu).get(target, False):
             raise RuntimeError('emulator did not enable the simulated display cutout')
         # Let WindowManager, SystemUI and Godot process the configuration.
+        print('::notice::Simulated cutout overlay enabled; waiting for the game.')
         time.sleep(3)
         wait_for_emulator_game(emu)
+        print('::notice::Game is focused under the simulated cutout; checking rotations.')
         report = emu.screenshot(output / '13-cutout.png')
         if report['width'] <= report['height'] or report['colors'] < 8:
             raise RuntimeError('game did not render a nonuniform landscape scene under simulated cutout')
@@ -704,6 +724,7 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
     finally:
         if mutation_attempted:
             restore_emulator_cutout_overlays(emu, original, target)
+    print('::notice::Simulated cutout overlay restored; waiting for the game.')
     time.sleep(2)
     wait_for_emulator_game(emu)
     restored = emu.screenshot(output / '16-cutout-restored.png')
