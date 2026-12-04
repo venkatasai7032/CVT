@@ -179,6 +179,28 @@ V/Godot(123): This private log must never appear
         self.assertNotIn('private', repr(result))
         self.assertEqual(len(smoke.startup_lifecycle_events(logs * 100)), 35)
 
+    def test_window_events_only_expose_fixed_labels_for_exact_package(self):
+        log = """I/wm_create_activity(  88): [0,123,2,org.vicepatrol.mobile/com.godot.game.GodotApp,secret-intent]
+I/wm_relaunch_activity(  88): [0,123,2,org.vicepatrol.mobile/com.godot.game.GodotApp,orientation]
+I/wm_destroy_activity(  88): [0,123,2,org.vicepatrol.mobile/com.godot.game.GodotApp,config-change-private]
+I/wm_destroy_activity(  88): [0,123,2,notorg.vicepatrol.mobile/Other,finish]
+I/wm_create_activity(  88): [0,123,2,org.vicepatrol.mobile.other/Other,private]
+I/other(88): org.vicepatrol.mobile/com.godot.game.GodotApp secret
+"""
+        self.assertEqual(smoke.startup_window_events(log), ['wm_create_activity', 'wm_relaunch_activity',
+                                                            'wm_destroy_activity:config_or_relaunch'])
+        self.assertEqual(len(smoke.startup_window_events(log * 50)), 35)
+        self.assertNotIn('private', repr(smoke.startup_window_events(log)))
+
+    def test_window_report_refuses_nonemulator(self):
+        class Fake:
+            def __init__(self): self.calls = []
+            def require_emulator(self): raise RuntimeError('not emulator')
+            def run(self, *args, **kwargs): self.calls.append(args)
+        fake = Fake()
+        with redirect_stdout(io.StringIO()): smoke.report_startup_window_events(fake)
+        self.assertEqual(fake.calls, [])
+
     def test_verbose_settings_refuse_nonemulator(self):
         class Fake:
             def __init__(self): self.calls = []

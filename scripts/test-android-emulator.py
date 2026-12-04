@@ -222,6 +222,42 @@ def report_startup_lifecycle(emu: Emulator) -> None:
         print('::warning::Disposable emulator lifecycle diagnostics unavailable')
 
 
+def startup_window_events(log: str) -> list[str]:
+    # Android event-buffer records can contain intents or other app data.
+    # Only keep fixed labels for this exact package/component; never log the
+    # record, component suffix, reason string, task ID or intent.
+    allowed = {'wm_create_activity', 'wm_destroy_activity', 'wm_relaunch_activity',
+               'wm_relaunch_resume_activity', 'wm_pause_activity', 'wm_stop_activity',
+               'wm_finish_activity', 'wm_on_create_called', 'wm_on_destroy_called',
+               'wm_set_requested_orientation'}
+    events = []
+    for line in log.splitlines():
+        match = re.match(r'^[VDIWEF]/([a-z_]+)\s*\(\s*\d+\):\s*(.*)$', line)
+        if not match or match.group(1) not in allowed:
+            continue
+        message = match.group(2)
+        if not re.search(r'(?<![A-Za-z0-9_.])org\.vicepatrol\.mobile/[^,\]\s]+', message):
+            continue
+        # Categories deliberately contain no free-form reason strings.
+        reason = ''
+        if re.search(r'config|relaunch', message, re.IGNORECASE):
+            reason = ':config_or_relaunch'
+        elif re.search(r'finish', message, re.IGNORECASE):
+            reason = ':finish'
+        events.append(match.group(1) + reason)
+    return events[-35:]
+
+
+def report_startup_window_events(emu: Emulator) -> None:
+    try:
+        emu.require_emulator()
+        raw = emu.run('logcat', '-b', 'events', '-d', '-v', 'brief', '-t', '10000', timeout=30)
+        events = startup_window_events(raw)
+        print('::notice::Disposable emulator game window event labels (last 35): ' + (', '.join(events) or 'none available'))
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        print('::warning::Disposable emulator window event diagnostics unavailable')
+
+
 def enable_startup_diagnostics(emu: Emulator) -> None:
     # Debug tags change only a disposable QEMU emulator, never a phone.
     try:
@@ -239,6 +275,7 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
         emu = Emulator(adb)
         emu.require_emulator()
         report_startup_lifecycle(emu)
+        report_startup_window_events(emu)
         if screenshot.is_file():
             has_thumb = os.environ.get('VP_EMULATOR_EMIT_THUMB') == '1'
             report = summarize_png(screenshot.read_bytes(), thumbnail=has_thumb)
@@ -467,6 +504,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     # Capture evidence even if a system dialog currently owns focus.
     before = wait_for_game_screen(emu, output / '01-game.png')
     report_startup_lifecycle(emu)
+    report_startup_window_events(emu)
     emu.run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     time.sleep(3)
     emu.require_running()
