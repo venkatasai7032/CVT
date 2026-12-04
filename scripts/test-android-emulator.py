@@ -168,12 +168,77 @@ def emit_thumb(thumb: bytes) -> None:
         print('::warning::Emulator thumbnail exceeded annotation limit; see screenshot artifact')
 
 
+# Explicit allowlist: extract only lifecycle event labels, never the original
+# log text, intent, host object, device identifiers or system/app data.
+def startup_lifecycle_events(log: str) -> list[str]:
+    events = []
+    godot = {
+        'OnCreate:': 'create', 'OnInitNativeLayer:': 'native_init',
+        'Godot native layer setup completed': 'native_setup',
+        'OnInitRenderView:': 'render_view', 'OnStart:': 'start',
+        'OnResume:': 'resume', 'OnPause:': 'pause', 'OnStop:': 'stop',
+        'OnDestroy:': 'destroy', 'OnGodotSetupCompleted': 'setup_complete',
+        'OnGodotMainLoopStarted': 'main_loop', 'OnGodotTerminating': 'terminating',
+    }
+    activity = {
+        'Starting intent ': 'activity_create',
+        'Reusing existing Godot fragment instance.': 'fragment_reused',
+        'Creating new Godot fragment instance.': 'fragment_created',
+        'Destroying GodotActivity ': 'activity_destroy',
+        'Restarting Godot instance': 'activity_restart',
+        'Force quitting Godot instance': 'activity_quit',
+        'New launch requested, restarting': 'new_launch_restart',
+    }
+    for line in log.splitlines():
+        match = re.match(r'^[VDIWEF]/(Godot|GodotActivity|GodotRenderer|GodotFragment)\s*\(\s*\d+\):\s*(.*)$', line)
+        if not match:
+            continue
+        tag, message = match.groups()
+        if tag == 'Godot' and message.startswith('Godot native layer initialization completed: '):
+            value = message.partition(': ')[2].strip()
+            if value in ('true', 'false'):
+                events.append('native_init_' + value)
+            continue
+        labels = godot if tag == 'Godot' else activity if tag == 'GodotActivity' else {
+            'Destroying Godot Engine': 'render_thread_destroy',
+        } if tag == 'GodotRenderer' else {'Engine initialization failed': 'fragment_init_failed'}
+        for prefix, label in labels.items():
+            if message.startswith(prefix):
+                events.append(label)
+                break
+    return events[-35:]
+
+
+def report_startup_lifecycle(emu: Emulator) -> None:
+    try:
+        # Recheck the fixed emulator before reading potentially sensitive logs.
+        # Only strict allowlisted event labels, never raw text, are published.
+        emu.require_emulator()
+        raw = emu.run('logcat', '-d', '-v', 'brief', '-s', 'Godot:V', 'GodotActivity:V',
+                      'GodotRenderer:D', 'GodotFragment:E', '*:S', timeout=30)
+        events = startup_lifecycle_events(raw)
+        print('::notice::Disposable emulator Godot lifecycle labels (last 35): ' + (', '.join(events) or 'none available'))
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        print('::warning::Disposable emulator lifecycle diagnostics unavailable')
+
+
+def enable_startup_diagnostics(emu: Emulator) -> None:
+    # Debug tags change only a disposable QEMU emulator, never a phone.
+    try:
+        emu.require_emulator()
+        emu.run('shell', 'setprop', 'log.tag.Godot', 'VERBOSE')
+        emu.run('shell', 'setprop', 'log.tag.GodotActivity', 'VERBOSE')
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        print('::warning::Disposable emulator verbose lifecycle logging unavailable')
+
+
 def failure_diagnostics(adb: str, screenshot: Path) -> None:
     # Only the fixed, verified disposable emulator is queried. Never use this
     # on a physical device: logcat can contain private data on a real phone.
     try:
         emu = Emulator(adb)
         emu.require_emulator()
+        report_startup_lifecycle(emu)
         if screenshot.is_file():
             has_thumb = os.environ.get('VP_EMULATOR_EMIT_THUMB') == '1'
             report = summarize_png(screenshot.read_bytes(), thumbnail=has_thumb)
@@ -389,6 +454,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     # Reduce software rendering cost on the CI-only emulator. Logs are cleared
     # only after verifying the fixed emulator target; never clear a phone's logs.
     emu.run('shell', 'wm', 'size', '1280x720')
+    enable_startup_diagnostics(emu)
     emu.run('logcat', '-c')
     output.mkdir(parents=True, exist_ok=True)
     sha = hashlib.sha256(apk.read_bytes()).hexdigest()
@@ -400,6 +466,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
         raise RuntimeError('launch did not report success')
     # Capture evidence even if a system dialog currently owns focus.
     before = wait_for_game_screen(emu, output / '01-game.png')
+    report_startup_lifecycle(emu)
     emu.run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     time.sleep(3)
     emu.require_running()

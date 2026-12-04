@@ -160,6 +160,63 @@ class TouchMarkerTests(unittest.TestCase):
                 smoke.wait_for_marker(Fake(), 'VP_ANDROID_TOUCH_LOOKED', timeout=0.5)
 
 
+class StartupDiagnosticsTests(unittest.TestCase):
+    def test_allowlisted_events_only_no_private_content(self):
+        logs = """V/Godot   (  123): OnCreate: private-host
+D/GodotActivity(  123): Starting intent PRIVATE with params TOKEN
+V/Godot   (  123): Godot native layer initialization completed: true
+V/Godot   (  123): Godot native layer setup completed
+D/GodotRenderer(  456): Destroying Godot Engine
+V/Godot   (  123): OnDestroy: private-host
+E/GodotFragment(  123): Engine initialization failed private-reason
+I/Other(123): OnCreate: private-host
+V/Godot(123): This private log must never appear
+"""
+        result = smoke.startup_lifecycle_events(logs)
+        self.assertEqual(result, ['create', 'activity_create', 'native_init_true', 'native_setup',
+                                  'render_thread_destroy', 'destroy', 'fragment_init_failed'])
+        self.assertNotIn('PRIVATE', repr(result))
+        self.assertNotIn('private', repr(result))
+        self.assertEqual(len(smoke.startup_lifecycle_events(logs * 100)), 35)
+
+    def test_verbose_settings_refuse_nonemulator(self):
+        class Fake:
+            def __init__(self): self.calls = []
+            def require_emulator(self): self.calls.append('guard'); raise RuntimeError('not emulator')
+            def run(self, *args, **kwargs): self.calls.append(args)
+        fake = Fake()
+        with redirect_stdout(io.StringIO()): smoke.enable_startup_diagnostics(fake)
+        self.assertEqual(fake.calls, ['guard'])
+
+    def test_verbose_settings_after_emulator_guard(self):
+        class Fake:
+            def __init__(self): self.calls = []
+            def require_emulator(self): self.calls.append(('guard',))
+            def run(self, *args, **kwargs): self.calls.append(args)
+        fake = Fake()
+        smoke.enable_startup_diagnostics(fake)
+        self.assertEqual(fake.calls, [('guard',), ('shell', 'setprop', 'log.tag.Godot', 'VERBOSE'),
+                                      ('shell', 'setprop', 'log.tag.GodotActivity', 'VERBOSE')])
+
+    def test_lifecycle_report_refuses_nonemulator(self):
+        class Fake:
+            def __init__(self): self.calls = []
+            def require_emulator(self): raise RuntimeError('not emulator')
+            def run(self, *args, **kwargs): self.calls.append(args)
+        fake = Fake()
+        with redirect_stdout(io.StringIO()): smoke.report_startup_lifecycle(fake)
+        self.assertEqual(fake.calls, [])
+
+    def test_lifecycle_report_never_prints_raw_logs(self):
+        class Fake:
+            def require_emulator(self): pass
+            def run(self, *args, **kwargs): return 'V/Godot( 1): OnCreate: sensitive-token'
+        output = io.StringIO()
+        with redirect_stdout(output): smoke.report_startup_lifecycle(Fake())
+        self.assertIn('create', output.getvalue())
+        self.assertNotIn('sensitive-token', output.getvalue())
+
+
 class MultitouchCapabilityTests(unittest.TestCase):
     def test_requires_slots_tracking_and_xy_ranges(self):
         text = """add device 1: /dev/input/event3
