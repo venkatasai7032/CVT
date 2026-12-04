@@ -5,6 +5,8 @@ signal game_paused
 signal game_resumed
 signal frame_monitor_changed(enabled: bool)
 
+const DEBUG_LAYOUT_MARKER := "VP_ANDROID_PAUSE_LAYOUT"
+
 var touch_controls: TouchControls
 var settings: GameSettings
 var pause_button: Button
@@ -17,6 +19,22 @@ var monitor_toggle: MobileTouchButton
 var save_status: Label
 var touch_buttons: Array[MobileTouchButton] = []
 var _last_layout: Array = []
+
+static func format_debug_layout(monitor: Rect2, resume: Rect2) -> String:
+	return "%s MONITOR %d %d %d %d RESUME %d %d %d %d" % [
+		DEBUG_LAYOUT_MARKER,
+		roundi(monitor.position.x), roundi(monitor.position.y),
+		roundi(monitor.size.x), roundi(monitor.size.y),
+		roundi(resume.position.x), roundi(resume.position.y),
+		roundi(resume.size.x), roundi(resume.size.y),
+	]
+
+func _report_debug_layout() -> void:
+	if not (OS.has_feature("android") and OS.is_debug_build()):
+		return
+	if monitor_toggle == null or resume_button == null:
+		return
+	print(format_debug_layout(monitor_toggle.get_global_rect(), resume_button.get_global_rect()))
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -193,6 +211,7 @@ func apply_safe_layout(safe: Rect2) -> void:
 	panel.position = panel_position
 	if touch_controls:
 		touch_controls.set_pause_exclusion(Rect2(pause_button.position, drawn_pause_size))
+	_report_debug_layout()
 
 func pause_game() -> void:
 	var debug_three_held := false

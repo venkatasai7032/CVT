@@ -15,6 +15,7 @@ var frame_monitor_label: Label
 var frame_monitor_next_update := 0
 # One non-sensitive marker per debug Android session, for emulator smoke tests.
 var _android_touch_look_reported := false
+var _android_frame_monitor_reported := false
 
 func _ready() -> void:
 	# Android Back is handled by the pause UI rather than quitting the app.
@@ -167,9 +168,12 @@ func _overlaps_idle_guides(rect: Rect2) -> bool:
 
 func _set_frame_monitor(enabled: bool) -> void:
 	frame_monitor_enabled = enabled
+	_android_frame_monitor_reported = false
 	frame_monitor.clear()
 	frame_monitor_next_update = 0
 	frame_monitor_label.text = "Frame monitor: collecting..."
+	if OS.has_feature("android") and OS.is_debug_build():
+		print("VP_ANDROID_FRAME_MONITOR_ENABLED" if enabled else "VP_ANDROID_FRAME_MONITOR_DISABLED")
 	_layout_ui()
 
 func _look(relative: Vector2) -> void:
@@ -192,6 +196,10 @@ func _process(delta: float) -> void:
 				frame_monitor_label.text = "MAIN last %d: %.1ffps  p95 %.1fms  max %.1fms\nSESSION %.0fs / %d: %.1ffps  >33.3ms %d  max %.1fms" % [report.count, report.fps, report.p95_ms, report.worst_ms, session.elapsed_s, session.count, session.fps, session.slow, session.worst_ms]
 				# The two-line text can change the label height and safe-area fit.
 				_layout_ui()
+				if not _android_frame_monitor_reported:
+					_android_frame_monitor_reported = true
+					if OS.has_feature("android") and OS.is_debug_build():
+						print("VP_ANDROID_FRAME_MONITOR_READY")
 	if player and pivot:
 		var target := player.global_position + Vector3(0, 1.5, 0)
 		pivot.global_position = pivot.global_position.lerp(target, 1.0 - exp(-10.0 * delta))

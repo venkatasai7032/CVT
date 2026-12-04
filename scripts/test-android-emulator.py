@@ -355,17 +355,24 @@ def wait_for_game_screen(emu: Emulator, path: Path, *, timeout: float = 150.0) -
         time.sleep(8)
 
 
-def wait_for_marker(emu: Emulator, marker: str, *, timeout: float = 30.0, require_focus: bool = True) -> None:
+def wait_for_marker(
+        emu: Emulator, marker: str, *, timeout: float = 30.0,
+        require_focus: bool = True, previous_count: int = 0) -> None:
     deadline = time.monotonic() + timeout
     while True:
         if require_focus:
             emu.require_running()
         log = emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30)
-        if marker in log:
+        if log.count(marker) > previous_count:
             return
         if time.monotonic() >= deadline:
             raise RuntimeError(f'Android input marker {marker} not observed before timeout')
         time.sleep(2)
+
+
+def marker_count(emu: Emulator, marker: str) -> int:
+    return emu.run(
+        'logcat', '-d', '-s', 'godot:I', '*:S', timeout=30).count(marker)
 
 
 def require_paused_view(before: dict, paused: dict) -> None:
@@ -770,6 +777,99 @@ def pause_button_center(area: tuple[int, int, int, int]) -> tuple[int, int]:
             round(y + margin_y + drawn_height / 2.0))
 
 
+PAUSE_LAYOUT_MARKER = 'VP_ANDROID_PAUSE_LAYOUT'
+PAUSE_LAYOUT_PATTERN = re.compile(
+    r'\b' + re.escape(PAUSE_LAYOUT_MARKER) +
+    r' MONITOR (-?\d{1,5}) (-?\d{1,5}) (-?\d{1,5}) (-?\d{1,5})' +
+    r' RESUME (-?\d{1,5}) (-?\d{1,5}) (-?\d{1,5}) (-?\d{1,5})(?![\d-])')
+
+
+def parse_pause_layout_markers(
+        log: str) -> list[tuple[tuple[int, int, int, int], tuple[int, int, int, int]]]:
+    layouts = []
+    for match in PAUSE_LAYOUT_PATTERN.finditer(log):
+        values = tuple(int(value) for value in match.groups())
+        layouts.append((values[:4], values[4:]))
+    return layouts
+
+
+def read_pause_layout_markers(
+        emu: Emulator) -> list[tuple[tuple[int, int, int, int], tuple[int, int, int, int]]]:
+    return parse_pause_layout_markers(
+        emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30))
+
+
+def wait_for_pause_layout_marker(
+        emu: Emulator, previous_count: int = 0,
+        timeout: float = 30.0) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
+    deadline = time.monotonic() + timeout
+    while True:
+        emu.require_running()
+        layouts = read_pause_layout_markers(emu)
+        if len(layouts) > previous_count:
+            return layouts[-1]
+        if time.monotonic() >= deadline:
+            raise RuntimeError('Android pause-layout marker not observed before timeout')
+        time.sleep(2)
+
+
+def tap_layout_center(
+        emu: Emulator, rect: tuple[int, int, int, int], label: str) -> None:
+    x, y, width, height = rect
+    if width <= 0 or height <= 0:
+        raise RuntimeError(f'{label} has no tappable area')
+    emu.run('shell', 'input', 'touchscreen', 'tap',
+            str(round(x + width / 2.0)), str(round(y + height / 2.0)))
+
+
+def exercise_emulator_frame_monitor(emu: Emulator, output: Path) -> None:
+    # Functional debug-UI check only. Emulator frame intervals are not a
+    # physical-device frame-pacing measurement.
+    emu.require_emulator()
+    emu.require_running()
+    before = emu.screenshot(output / '12a-frame-monitor-before.png')
+    if before['width'] <= before['height'] or before['colors'] < 8:
+        raise RuntimeError('frame monitor check did not start from landscape gameplay')
+    layouts = read_pause_layout_markers(emu)
+    if layouts:
+        monitor_rect, resume_rect = layouts[-1]
+    else:
+        monitor_rect, resume_rect = wait_for_pause_layout_marker(emu)
+    require_valid_safe_area(
+        monitor_rect, before['width'], before['height'], 'frame-monitor toggle')
+    require_valid_safe_area(
+        resume_rect, before['width'], before['height'], 'pause resume button')
+    enabled_before = marker_count(emu, 'VP_ANDROID_FRAME_MONITOR_ENABLED')
+    ready_before = marker_count(emu, 'VP_ANDROID_FRAME_MONITOR_READY')
+    pause_emulator_game(
+        emu, output, '12a-frame-monitor-paused-start', before)
+    tap_layout_center(emu, monitor_rect, 'frame-monitor toggle')
+    wait_for_marker(
+        emu, 'VP_ANDROID_FRAME_MONITOR_ENABLED',
+        previous_count=enabled_before)
+    resume_emulator_game(
+        emu, output, '12b-frame-monitor-resumed', before)
+    wait_for_marker(
+        emu, 'VP_ANDROID_FRAME_MONITOR_READY', previous_count=ready_before)
+    time.sleep(1)
+    report = emu.screenshot(output / '12c-frame-monitor.png')
+    require_resumed_view(before, report)
+    emu.require_running()
+    pause_emulator_game(
+        emu, output, '12d-frame-monitor-paused', before)
+    layouts = read_pause_layout_markers(emu)
+    if layouts:
+        monitor_rect, _ = layouts[-1]
+    disabled_before = marker_count(emu, 'VP_ANDROID_FRAME_MONITOR_DISABLED')
+    tap_layout_center(emu, monitor_rect, 'frame-monitor toggle')
+    wait_for_marker(
+        emu, 'VP_ANDROID_FRAME_MONITOR_DISABLED',
+        previous_count=disabled_before)
+    resume_emulator_game(
+        emu, output, '12e-frame-monitor-disabled', before)
+    print('::notice::Disposable emulator toggled the debug frame monitor through the pause UI and observed sampled frames (not a frame-pacing test).')
+
+
 def pause_emulator_game(
         emu: Emulator, output: Path, name: str, before: dict) -> dict:
     # Exercise the actual top-right pause target. Coordinates come from the
@@ -1091,6 +1191,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
         exercise_emulator_multitouch(emu, multitouch_dex)
     exercise_emulator_settings_restart(emu, output)
     exercise_emulator_landscape_rotation(emu, output, touch_check=True)
+    exercise_emulator_frame_monitor(emu, output)
     exercise_emulator_cutout_insets(emu, output)
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:

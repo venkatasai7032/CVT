@@ -913,6 +913,91 @@ class RotationTouchTests(unittest.TestCase):
                     {'width': 1280, 'height': 720, 'colors': 20, 'mean': 0.5})
 
 
+class PauseLayoutMarkerTests(unittest.TestCase):
+    def test_parser_accepts_only_bounded_control_geometry(self):
+        log = '\n'.join((
+            'I/godot: VP_ANDROID_PAUSE_LAYOUT MONITOR 500 380 220 54 RESUME 530 500 220 64',
+            'I/godot: VP_ANDROID_PAUSE_LAYOUT MONITOR 0 0 999999 54 RESUME 0 0 1 1',
+            'I/godot: VP_ANDROID_PAUSE_LAYOUT MONITOR 1 2 3 4 RESUME 5 6 7',
+            'I/godot: VP_ANDROID_PAUSE_LAYOUT MONITOR 1 2 3 4 RESUME 5 6 7 8 trailing',
+        ))
+        self.assertEqual(
+            smoke.parse_pause_layout_markers(log),
+            [((500, 380, 220, 54), (530, 500, 220, 64)),
+             ((1, 2, 3, 4), (5, 6, 7, 8))])
+
+
+class FrameMonitorEmulatorTests(unittest.TestCase):
+    class Fake:
+        def __init__(self):
+            self.log = '\n'.join((
+                'I/godot: VP_ANDROID_SAFE_AREA 0 0 1280 720',
+                'I/godot: VP_ANDROID_PAUSE_LAYOUT MONITOR 500 380 220 54 RESUME 530 500 220 64',
+            ))
+            self.paused = False
+            self.enabled = False
+            self.ready = False
+            self.calls = []
+
+        def require_emulator(self):
+            self.calls.append(('guard',))
+
+        def require_running(self):
+            self.calls.append(('focused',))
+
+        def run(self, *args, **kwargs):
+            self.calls.append(args)
+            if args[0] == 'logcat':
+                return self.log
+            if args[:3] == ('shell', 'input', 'touchscreen'):
+                point = (int(args[-2]), int(args[-1]))
+                if point == (610, 407):
+                    self.enabled = not self.enabled
+                    self.log += ('\nVP_ANDROID_FRAME_MONITOR_ENABLED' if self.enabled
+                                 else '\nVP_ANDROID_FRAME_MONITOR_DISABLED')
+                elif point == (1195, 47):
+                    self.paused = True
+                return ''
+            if args[:4] == ('shell', 'input', 'keyevent', 'KEYCODE_BACK'):
+                self.paused = False
+                if self.enabled and not self.ready:
+                    self.ready = True
+                    self.log += '\nVP_ANDROID_FRAME_MONITOR_READY'
+                return ''
+            return ''
+
+        def screenshot(self, path):
+            self.calls.append(('screenshot', str(path)))
+            return {'width': 1280, 'height': 720, 'colors': 20,
+                    'mean': 0.2 if self.paused else 0.5}
+
+    def test_frame_monitor_toggles_and_reports_real_samples(self):
+        fake = self.Fake()
+        with patch.object(smoke.time, 'sleep'), redirect_stdout(io.StringIO()) as output:
+            smoke.exercise_emulator_frame_monitor(fake, Path('/tmp/unused'))
+        self.assertFalse(fake.enabled)
+        self.assertTrue(fake.ready)
+        self.assertIn('not a frame-pacing test', output.getvalue())
+        screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
+        for name in ('12a-frame-monitor-before.png',
+                     '12a-frame-monitor-paused-start.png',
+                     '12b-frame-monitor-resumed.png',
+                     '12c-frame-monitor.png',
+                     '12d-frame-monitor-paused.png',
+                     '12e-frame-monitor-disabled.png'):
+            self.assertTrue(any(name in path for path in screenshots), name)
+
+    def test_frame_monitor_requires_valid_toggle_geometry(self):
+        fake = self.Fake()
+        fake.log = fake.log.replace('MONITOR 500 380 220 54', 'MONITOR 2000 380 220 54')
+        with patch.object(smoke.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'outside'):
+                smoke.exercise_emulator_frame_monitor(fake, Path('/tmp/unused'))
+        self.assertFalse(any(
+            call[:3] == ('shell', 'input', 'touchscreen')
+            for call in fake.calls))
+
+
 class RotationLifecycleTests(unittest.TestCase):
     class Fake:
         def __init__(self, *, restarts=False, pauses=True, fail_guard=False,

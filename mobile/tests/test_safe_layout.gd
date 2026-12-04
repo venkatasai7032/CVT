@@ -25,6 +25,7 @@ func within(inner: Rect2, outer: Rect2) -> bool:
 
 func run_test() -> void:
 	check(TouchControls.format_safe_area_marker(Rect2(1.4, 2.6, 1277.2, 655.5)) == "VP_ANDROID_SAFE_AREA 1 3 1277 656", "safe-area marker is bounded integer canvas geometry")
+	check(PauseUI.format_debug_layout(Rect2(1, 2, 100, 50), Rect2(10, 20, 200, 60)) == "VP_ANDROID_PAUSE_LAYOUT MONITOR 1 2 100 50 RESUME 10 20 200 60", "pause layout marker exposes only bounded control geometry")
 	root.size = Vector2i(1280, 720)
 	var game := (load("res://scenes/main.tscn") as PackedScene).instantiate() as VicePatrolGame
 	var test_path := "user://vice-patrol-layout-settings-test.cfg"
