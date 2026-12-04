@@ -19,7 +19,11 @@ var _android_touch_look_reported := false
 func _ready() -> void:
 	# Android Back is handled by the pause UI rather than quitting the app.
 	get_tree().set_quit_on_go_back(false)
-	settings.load_settings()
+	var settings_result := settings.load_settings()
+	# A non-sensitive test sentinel used only by the disposable Android debug
+	# smoke, never a claim that every settings or device scenario works.
+	if OS.has_feature("android") and OS.is_debug_build() and settings_result == OK and settings.look_level == 4 and settings.invert_vertical:
+		print("VP_ANDROID_SETTINGS_RELOADED")
 	_setup_environment()
 	var city := CityBlockout.new()
 	add_child(city)

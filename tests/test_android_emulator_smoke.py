@@ -160,6 +160,68 @@ class TouchMarkerTests(unittest.TestCase):
                 smoke.wait_for_marker(Fake(), 'VP_ANDROID_TOUCH_LOOKED', timeout=0.5)
 
 
+class SettingsRestartTests(unittest.TestCase):
+    class Fake:
+        def __init__(self, *, settings='[controls]\nlook_level=4\ninvert_vertical=true\n', fail_guard=0, pid_after='102'):
+            self.settings, self.fail_guard, self.pid_after = settings, fail_guard, pid_after
+            self.calls, self.guards, self.pid_reads = [], 0, 0
+        def require_emulator(self):
+            self.guards += 1
+            self.calls.append(('guard',))
+            if self.guards == self.fail_guard: raise RuntimeError('not emulator')
+        def require_running(self): self.calls.append(('focused',))
+        def run(self, *args, **kwargs):
+            self.calls.append(args)
+            if args[0] == 'logcat': return 'VP_ANDROID_RENDER_READY'
+            if args[:3] == ('shell', 'run-as', smoke.PACKAGE): return self.settings
+            if args == ('shell', 'pidof', smoke.PACKAGE):
+                self.pid_reads += 1
+                return '101' if self.pid_reads == 1 else self.pid_after
+            if args[:3] == ('shell', 'am', 'start'): return 'Status: ok'
+            return ''
+        def screenshot(self, path):
+            self.calls.append(('screenshot',))
+            return {'width': 1280, 'height': 720, 'colors': 20}
+
+    def test_settings_parser_rejects_invalid_or_nonmatching_contents(self):
+        good = '[controls]\nlook_level=4\ninvert_vertical=true\n'
+        self.assertTrue(smoke.is_expected_smoke_settings(good))
+        for value in ('', good.replace('4', '3'), good.replace('true', 'false'),
+                      good + 'invert_vertical=false\n', 'x' * 4097):
+            self.assertFalse(smoke.is_expected_smoke_settings(value))
+
+    def test_restart_requires_fresh_render_and_new_process(self):
+        fake = self.Fake()
+        with patch.object(smoke.time, 'sleep'), patch.object(smoke, 'wait_for_marker') as loaded, \
+                patch.object(smoke, 'wait_for_fresh_render') as rendered, redirect_stdout(io.StringIO()):
+            smoke.exercise_emulator_settings_restart(fake, Path('/tmp/unused'))
+        loaded.assert_called_once_with(fake, 'VP_ANDROID_SETTINGS_RELOADED', timeout=90)
+        rendered.assert_called_once_with(fake, 1)
+        self.assertIn(('shell', 'am', 'force-stop', smoke.PACKAGE), fake.calls)
+        self.assertEqual(fake.guards, 3)
+        fake = self.Fake(pid_after='101')
+        with patch.object(smoke.time, 'sleep'), patch.object(smoke, 'wait_for_marker'), \
+                patch.object(smoke, 'wait_for_fresh_render'):
+            with self.assertRaisesRegex(RuntimeError, 'new game process'):
+                smoke.exercise_emulator_settings_restart(fake, Path('/tmp/unused'))
+
+    def test_guard_or_bad_settings_cannot_force_stop(self):
+        for fake in (self.Fake(fail_guard=1), self.Fake(fail_guard=2), self.Fake(settings='private bad data')):
+            with patch.object(smoke.time, 'sleep'):
+                with self.assertRaises(RuntimeError):
+                    smoke.exercise_emulator_settings_restart(fake, Path('/tmp/unused'))
+            self.assertNotIn(('shell', 'am', 'force-stop', smoke.PACKAGE), fake.calls)
+
+    def test_wait_for_new_render_marker(self):
+        class Fake:
+            def __init__(self): self.logs = iter(['VP_ANDROID_RENDER_READY', 'VP_ANDROID_RENDER_READY VP_ANDROID_RENDER_READY'])
+            def require_running(self): pass
+            def run(self, *args, **kwargs): return next(self.logs)
+        with patch.object(smoke.time, 'sleep') as sleep:
+            smoke.wait_for_fresh_render(Fake(), 1)
+        sleep.assert_called_once_with(2)
+
+
 class EmulatorInstallSettlingTests(unittest.TestCase):
     def test_bounded_cli_value(self):
         self.assertEqual(smoke.settle_seconds('0'), 0)

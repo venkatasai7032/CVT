@@ -2,6 +2,7 @@
 """Smoke-test the debug APK on the disposable CI emulator only, not a phone."""
 from __future__ import annotations
 import argparse
+import configparser
 import base64
 import hashlib
 import os
@@ -483,6 +484,73 @@ def exercise_emulator_multitouch(emu: Emulator, dex: Path) -> None:
             print('::warning::Could not remove emulator-only input injector')
 
 
+def is_expected_smoke_settings(contents: str) -> bool:
+    # This parses a CI-owned disposable emulator file and never echoes it.
+    if len(contents) > 4096:
+        return False
+    parser = configparser.ConfigParser(interpolation=None, strict=True)
+    try:
+        parser.read_string(contents)
+        return parser.get('controls', 'look_level', fallback='') == '4' and parser.get('controls', 'invert_vertical', fallback='') == 'true'
+    except configparser.Error:
+        return False
+
+
+def wait_for_fresh_render(emu: Emulator, previous_count: int, *, timeout: float = 90.0) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        emu.require_running()
+        log = emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30)
+        if log.count('VP_ANDROID_RENDER_READY') > previous_count:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError('fresh Android render marker not observed after restart')
+        time.sleep(2)
+
+
+def exercise_emulator_settings_restart(emu: Emulator, output: Path) -> None:
+    # QEMU-only: this force-stops the game and reads this test app's settings.
+    # Never read an arbitrary device's private files or print the file contents.
+    emu.require_emulator()
+    emu.require_running()
+    log = emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30)
+    if 'VP_ANDROID_SETTINGS_RELOADED' in log:
+        raise RuntimeError('settings reload marker existed before settings test')
+    old_render_count = log.count('VP_ANDROID_RENDER_READY')
+    if old_render_count < 1:
+        raise RuntimeError('initial render marker missing before settings test')
+    old_pid = emu.run('shell', 'pidof', PACKAGE)
+    # Fixed 1280x720 emulator UI. Values are checked from the debug app's own
+    # private file; a wrong tap cannot silently pass as a settings test.
+    emu.run('shell', 'input', 'touchscreen', 'tap', '1195', '47')
+    time.sleep(2)
+    emu.require_running()
+    emu.run('shell', 'input', 'touchscreen', 'tap', '768', '266')
+    emu.run('shell', 'input', 'touchscreen', 'tap', '640', '332')
+    time.sleep(1)
+    emu.require_emulator()
+    contents = emu.run('shell', 'run-as', PACKAGE, 'cat', 'files/controls.cfg')
+    if not is_expected_smoke_settings(contents):
+        raise RuntimeError('emulator UI did not persist expected smoke settings')
+    emu.require_emulator()
+    emu.require_running()
+    emu.run('shell', 'am', 'force-stop', PACKAGE)
+    launch = emu.run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN',
+                     '-c', 'android.intent.category.LAUNCHER', '-p', PACKAGE, timeout=120)
+    if 'Error' in launch or 'Status: ok' not in launch:
+        raise RuntimeError('settings restart launch did not report success')
+    wait_for_marker(emu, 'VP_ANDROID_SETTINGS_RELOADED', timeout=90)
+    wait_for_fresh_render(emu, old_render_count)
+    if emu.run('shell', 'pidof', PACKAGE) == old_pid:
+        raise RuntimeError('settings restart did not create a new game process')
+    time.sleep(3)
+    report = emu.screenshot(output / '10-settings-restart.png')
+    if report['width'] <= report['height'] or report['colors'] < 8:
+        raise RuntimeError('settings restart did not render a nonuniform landscape scene')
+    emu.require_running()
+    print('::notice::Disposable emulator settings saved and reloaded after a new game process (not a phone test).')
+
+
 def settle_seconds(value: str) -> int:
     try:
         seconds = int(value)
@@ -605,6 +673,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     emu.require_running()
     if multitouch_dex is not None:
         exercise_emulator_multitouch(emu, multitouch_dex)
+    exercise_emulator_settings_restart(emu, output)
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:
         raise RuntimeError('Godot emitted runtime errors; see emulator diagnostics')
