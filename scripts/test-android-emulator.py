@@ -588,6 +588,10 @@ def exercise_emulator_landscape_rotation(emu: Emulator, output: Path) -> None:
             emu.run('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0')
             emu.run('shell', 'settings', 'put', 'system', 'user_rotation', original_user)
             emu.run('shell', 'settings', 'put', 'system', 'accelerometer_rotation', original_accel)
+            emu.require_emulator()
+            if (emu.run('shell', 'settings', 'get', 'system', 'accelerometer_rotation') != original_accel
+                    or emu.run('shell', 'settings', 'get', 'system', 'user_rotation') != original_user):
+                raise RuntimeError('emulator rotation settings were not restored')
     time.sleep(2)
     emu.require_running()
     restored = emu.screenshot(output / '12-landscape-restored.png')

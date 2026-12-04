@@ -224,10 +224,10 @@ class SettingsRestartTests(unittest.TestCase):
 
 class EmulatorRotationTests(unittest.TestCase):
     class Fake:
-        def __init__(self, *, fail_guard=0, bad_screenshot=False):
+        def __init__(self, *, fail_guard=0, bad_screenshot=False, ignore_restore=False):
             self.calls, self.guards, self.fail_guard = [], 0, fail_guard
             self.accel, self.user = '1', '0'
-            self.bad_screenshot = bad_screenshot
+            self.bad_screenshot, self.ignore_restore = bad_screenshot, ignore_restore
         def require_emulator(self):
             self.guards += 1
             self.calls.append(('guard',))
@@ -239,6 +239,8 @@ class EmulatorRotationTests(unittest.TestCase):
                 return self.accel if args[-1] == 'accelerometer_rotation' else self.user
             if args[:3] == ('shell', 'settings', 'put'):
                 key, value = args[-2:]
+                if self.ignore_restore and key == 'user_rotation' and value == '0' and self.accel == '0':
+                    return ''
                 if key == 'accelerometer_rotation': self.accel = value
                 else: self.user = value
                 return ''
@@ -258,7 +260,7 @@ class EmulatorRotationTests(unittest.TestCase):
             ('user_rotation', '0'), ('accelerometer_rotation', '1')])
         self.assertEqual(fake.accel, '1')
         self.assertEqual(fake.user, '0')
-        self.assertEqual(fake.guards, 5)
+        self.assertEqual(fake.guards, 6)
         screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
         self.assertTrue(any('rotation-90.png' in path for path in screenshots))
         self.assertTrue(any('rotation-270.png' in path for path in screenshots))
@@ -288,6 +290,12 @@ class EmulatorRotationTests(unittest.TestCase):
         self.assertEqual(fake.accel, '1')
         self.assertEqual(fake.user, '0')
         self.assertEqual(sum(call[:3] == ('shell', 'settings', 'put') for call in fake.calls), 5)
+        fake = self.Fake(ignore_restore=True)
+        with patch.object(smoke.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'were not restored'):
+                smoke.exercise_emulator_landscape_rotation(fake, Path('/tmp/unused'))
+        self.assertEqual(fake.accel, '1')
+        self.assertEqual(fake.user, '3')
 
 
 class EmulatorInstallSettlingTests(unittest.TestCase):
