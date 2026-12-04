@@ -718,6 +718,7 @@ class EmulatorCutoutTests(unittest.TestCase):
 
     def test_cutout_is_probed_rotated_and_restored(self):
         fake = self.Fake()
+        target = smoke.choose_cutout_emulation(fake.overlays)
         with patch.object(smoke.time, 'sleep'), \
                 patch.object(smoke, 'relaunch_emulator_game') as relaunch, \
                 redirect_stdout(io.StringIO()) as output:
@@ -727,9 +728,9 @@ class EmulatorCutoutTests(unittest.TestCase):
         self.assertTrue(all(not enabled for enabled in fake.overlays.values()))
         self.assertEqual((fake.accel, fake.user), ('1', '0'))
         self.assertIn(
-            ('shell', 'cmd', 'overlay', 'enable-exclusive', '--category', self.corner),
+            ('shell', 'cmd', 'overlay', 'enable-exclusive', '--category', target),
             fake.calls)
-        self.assertIn(('shell', 'cmd', 'overlay', 'disable', self.corner), fake.calls)
+        self.assertIn(('shell', 'cmd', 'overlay', 'disable', target), fake.calls)
         screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
         for name in ('13-cutout.png', '14-cutout-rotation-90.png',
                      '14-cutout-rotation-270.png', '15-cutout-landscape-restored.png',
@@ -748,19 +749,21 @@ class EmulatorCutoutTests(unittest.TestCase):
 
     def test_failed_overlay_enable_restores_and_propagates(self):
         fake = self.Fake(enable_fails=True)
+        target = smoke.choose_cutout_emulation(fake.overlays)
         with patch.object(smoke.time, 'sleep'), patch.object(smoke, 'relaunch_emulator_game'):
             with self.assertRaisesRegex(RuntimeError, 'overlay rejected'):
                 smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused'))
         self.assertTrue(all(not enabled for enabled in fake.overlays.values()))
-        self.assertIn(('shell', 'cmd', 'overlay', 'disable', self.corner), fake.calls)
+        self.assertIn(('shell', 'cmd', 'overlay', 'disable', target), fake.calls)
         self.assertFalse(any(call[0] == 'screenshot' for call in fake.calls))
 
     def test_failed_overlay_restore_is_loud(self):
         fake = self.Fake(disable_ignored=True)
+        target = smoke.choose_cutout_emulation(fake.overlays)
         with patch.object(smoke.time, 'sleep'), patch.object(smoke, 'relaunch_emulator_game'):
             with self.assertRaisesRegex(RuntimeError, 'not restored'):
                 smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused'))
-        self.assertTrue(fake.overlays[self.corner])
+        self.assertTrue(fake.overlays[target])
 
     def test_guard_failure_before_probe_or_mutation(self):
         fake = self.Fake(fail_guard=1)

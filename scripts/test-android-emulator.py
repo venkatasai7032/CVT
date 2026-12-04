@@ -688,6 +688,14 @@ def wait_for_safe_area_marker(
         emu.require_running()
         areas = read_safe_area_markers(emu)
         if len(areas) > previous_count:
+            # The app rechecks safe areas on a 0.5 s timer. Let a delayed
+            # inset update arrive instead of accepting the first frame's
+            # potentially stale geometry.
+            time.sleep(2)
+            emu.require_running()
+            settled = read_safe_area_markers(emu)
+            if settled:
+                return settled[-1], len(settled)
             return areas[-1], len(areas)
         if time.monotonic() >= deadline:
             raise RuntimeError('fresh Android safe-area marker not observed')
@@ -751,7 +759,7 @@ def read_emulator_cutout_overlays(emu: Emulator) -> dict[str, bool]:
 
 
 def choose_cutout_emulation(overlays: dict[str, bool]) -> str:
-    for suffix in ('corner', 'hole', 'tall', 'double', 'waterfall'):
+    for suffix in ('tall', 'corner', 'hole', 'double', 'waterfall'):
         candidate = CUTOUT_OVERLAY_PREFIX + suffix
         if candidate in overlays:
             return candidate
@@ -809,8 +817,6 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
         if not read_emulator_cutout_overlays(emu).get(target, False):
             raise RuntimeError('emulator did not enable the simulated display cutout')
         report_emulator_cutout_state(emu, 'after overlay enable')
-        restart_emulator_system_ui(emu)
-        report_emulator_cutout_state(emu, 'after SystemUI restart')
         relaunch_emulator_game(emu)
         cutout_area, _ = wait_for_safe_area_marker(emu, pre_cutout_count)
         print(f'::notice::Safe area baseline={baseline_area}, simulated-cutout={cutout_area}')
@@ -829,8 +835,6 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
     finally:
         if mutation_attempted:
             restore_emulator_cutout_overlays(emu, original, target)
-    if mutation_attempted:
-        restart_emulator_system_ui(emu)
     relaunch_emulator_game(emu)
     restored_area, _ = wait_for_safe_area_marker(emu, pre_restore_count)
     restored = emu.screenshot(output / '16-cutout-restored.png')
