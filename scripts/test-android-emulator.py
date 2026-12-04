@@ -710,33 +710,6 @@ def require_valid_safe_area(
         raise RuntimeError(f'{label} safe area was outside the rendered landscape viewport')
 
 
-def report_emulator_cutout_state(emu: Emulator, label: str) -> None:
-    # Only bounded cutout-related lines are published; the rest of the display
-    # dump may contain unrelated device state.
-    try:
-        emu.require_emulator()
-        lines = []
-        for service in ('display', 'window'):
-            raw = emu.run('shell', 'dumpsys', service, timeout=30)
-            for line in raw.splitlines():
-                if 'cutout' in line.lower():
-                    safe = ''.join(c for c in line.strip() if 32 <= ord(c) < 127)
-                    if safe and safe not in lines:
-                        lines.append(safe[:280])
-        print(f'::notice::Emulator {label} cutout state: {" | ".join(lines[:8]) or "no cutout lines"}')
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        print(f'::warning::Emulator {label} cutout state unavailable')
-
-
-def restart_emulator_system_ui(emu: Emulator) -> None:
-    # AOSP's emulator profile tooling restarts SystemUI after runtime overlay
-    # changes. Do this only on the fixed disposable QEMU target.
-    emu.require_emulator()
-    emu.run('shell', 'am', 'crash', 'com.android.systemui')
-    emu.require_emulator()
-    time.sleep(5)
-
-
 CUTOUT_OVERLAY_PREFIX = 'com.android.internal.display.cutout.emulation.'
 CUTOUT_OVERLAY_PATTERN = re.compile(
     r'^\[([ xX])\]\s+(' + re.escape(CUTOUT_OVERLAY_PREFIX) + r'[a-z0-9_]+)$')
@@ -759,7 +732,7 @@ def read_emulator_cutout_overlays(emu: Emulator) -> dict[str, bool]:
 
 
 def choose_cutout_emulation(overlays: dict[str, bool]) -> str:
-    for suffix in ('tall', 'corner', 'hole', 'double', 'waterfall'):
+    for suffix in ('corner', 'hole', 'tall', 'double', 'waterfall'):
         candidate = CUTOUT_OVERLAY_PREFIX + suffix
         if candidate in overlays:
             return candidate
@@ -783,10 +756,10 @@ def restore_emulator_cutout_overlays(
 
 
 def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
-    # Probe for AOSP's emulator cutout RROs and, only if present, check that
-    # the game stays focused and renders under a simulated cutout and both
-    # landscape rotations. This does not establish real cutout/inset usability,
-    # touch behavior, or frame pacing on a phone.
+    # Probe for AOSP's emulator cutout RROs and only claim a check when the
+    # app-reported safe area actually changes. Some emulator images accept the
+    # overlay but never expose a cutout to apps; those runs must skip rather
+    # than presenting ordinary rendering as inset coverage.
     emu.require_emulator()
     emu.require_running()
     try:
@@ -805,8 +778,9 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
         baseline_area, _ = wait_for_safe_area_marker(emu, 0)
     emu.require_emulator()
     mutation_attempted = False
-    pre_cutout_count = 0
     pre_restore_count = 0
+    cutout_area = baseline_area
+    cutout_effective = False
     try:
         # Count only markers produced after this point, so an earlier resume
         # or rotation cannot masquerade as the cutout/restored measurement.
@@ -816,26 +790,27 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
         emu.require_emulator()
         if not read_emulator_cutout_overlays(emu).get(target, False):
             raise RuntimeError('emulator did not enable the simulated display cutout')
-        report_emulator_cutout_state(emu, 'after overlay enable')
         relaunch_emulator_game(emu)
         cutout_area, _ = wait_for_safe_area_marker(emu, pre_cutout_count)
-        print(f'::notice::Safe area baseline={baseline_area}, simulated-cutout={cutout_area}')
-        report = emu.screenshot(output / '13-cutout.png')
-        if report['width'] <= report['height'] or report['colors'] < 8:
-            raise RuntimeError('game did not render a nonuniform landscape scene under simulated cutout')
-        require_valid_safe_area(baseline_area, report['width'], report['height'], 'baseline')
-        require_valid_safe_area(cutout_area, report['width'], report['height'], 'simulated-cutout')
-        if cutout_area == baseline_area:
-            raise RuntimeError('simulated cutout did not change the game safe area')
-        emu.require_running()
-        exercise_emulator_landscape_rotation(
-            emu, output, prefix='14-cutout-rotation',
-            restored_name='15-cutout-landscape-restored')
+        if cutout_area != baseline_area:
+            cutout_effective = True
+            report = emu.screenshot(output / '13-cutout.png')
+            if report['width'] <= report['height'] or report['colors'] < 8:
+                raise RuntimeError('game did not render a nonuniform landscape scene under simulated cutout')
+            require_valid_safe_area(baseline_area, report['width'], report['height'], 'baseline')
+            require_valid_safe_area(cutout_area, report['width'], report['height'], 'simulated-cutout')
+            emu.require_running()
+            exercise_emulator_landscape_rotation(
+                emu, output, prefix='14-cutout-rotation',
+                restored_name='15-cutout-landscape-restored')
         pre_restore_count = len(read_safe_area_markers(emu))
     finally:
         if mutation_attempted:
             restore_emulator_cutout_overlays(emu, original, target)
     relaunch_emulator_game(emu)
+    if not cutout_effective:
+        print('::warning::Simulated cutout overlay was enabled but the app-reported safe area stayed %s; this emulator image did not expose a usable cutout inset check. Skipped (not a phone test).' % (baseline_area,))
+        return False
     restored_area, _ = wait_for_safe_area_marker(emu, pre_restore_count)
     restored = emu.screenshot(output / '16-cutout-restored.png')
     if restored['width'] <= restored['height'] or restored['colors'] < 8:

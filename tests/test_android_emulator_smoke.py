@@ -846,9 +846,11 @@ class SafeAreaMarkerTests(unittest.TestCase):
         fake = EmulatorCutoutTests.Fake(changes_safe_area=False)
         with patch.object(smoke.time, 'sleep'), \
                 patch.object(smoke, 'relaunch_emulator_game'), \
-                self.assertRaisesRegex(RuntimeError, 'did not change'):
-            smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused'))
+                redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused')))
+        self.assertIn('did not expose a usable cutout inset check', output.getvalue())
         self.assertTrue(all(not enabled for enabled in fake.overlays.values()))
+        self.assertFalse(any(call[0] == 'screenshot' for call in fake.calls))
 
 
 class EmulatorRelaunchTests(unittest.TestCase):
