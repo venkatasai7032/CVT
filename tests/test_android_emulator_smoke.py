@@ -1100,7 +1100,34 @@ class FailureDiagnosticsTests(unittest.TestCase):
             with patch.object(smoke, 'Emulator', return_value=Fake()), \
                     redirect_stdout(io.StringIO()) as output:
                 smoke.failure_diagnostics('adb', screenshot)
+            report = Path(tmp) / 'failure-diagnostics.txt'
+            self.assertTrue(report.is_file())
+            self.assertIn('Godot errors:', report.read_text())
         text = output.getvalue()
         self.assertIn('Emulator-only Godot first', text)
         self.assertIn('Emulator-only engine log unavailable: log unavailable', text)
         self.assertIn('game process present', text)
+
+    def test_error_gate_lines_are_saved_for_artifact_upload(self):
+        class Fake:
+            def require_emulator(self):
+                pass
+
+            def run(self, *args, **kwargs):
+                if args[0] == 'logcat' and '-s' in args:
+                    return 'I/godot: ready\nE/godot: ERROR: synthetic failure\n'
+                if args[0] == 'logcat':
+                    return ''
+                if args == ('shell', 'pidof', smoke.PACKAGE):
+                    return '123'
+                return ''
+
+        with tempfile.TemporaryDirectory() as tmp:
+            screenshot = Path(tmp) / 'last.png'
+            screenshot.write_bytes(png())
+            with patch.object(smoke, 'Emulator', return_value=Fake()), \
+                    redirect_stdout(io.StringIO()) as output:
+                smoke.failure_diagnostics('adb', screenshot)
+            report = (Path(tmp) / 'failure-diagnostics.txt').read_text()
+        self.assertIn('Godot errors: E/godot: ERROR: synthetic failure', report)
+        self.assertIn('Emulator-only Godot errors:', output.getvalue())

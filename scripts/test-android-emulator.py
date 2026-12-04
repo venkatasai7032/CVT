@@ -302,6 +302,10 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
         engine_lines = engine.splitlines()
         crash_lines = crash.splitlines()
         groups = {
+            # Put the actual error gate first so annotation limits cannot hide
+            # it behind less relevant diagnostics. The report is also written
+            # to the uploaded emulator evidence directory.
+            'Godot errors': godot_error_lines(engine)[-15:],
             'Godot first': engine_lines[:15],
             'Godot last': engine_lines[-15:],
             # Tombstones can have hundreds of frames; the beginning contains
@@ -309,9 +313,17 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
             'Crash first': crash_lines[:24],
             'Process death or memory': [line for line in log.splitlines() if ('lowmemorykiller' in line.lower() or 'lmkd' in line.lower() or 'fatal signal' in line.lower() or ('org.vicepatrol.mobile' in line and ('died' in line or 'kill' in line.lower())))][-15:],
         }
+        report_lines = []
         for label, lines in groups.items():
             safe = ' | '.join(''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')[:280] for line in lines)
-            print(f'::notice::Emulator-only {label}: {safe[:6000] or "no matching entries"}')
+            safe = safe[:6000] or 'no matching entries'
+            report_lines.append(f'{label}: {safe}')
+            print(f'::notice::Emulator-only {label}: {safe}')
+        try:
+            (screenshot.parent / 'failure-diagnostics.txt').write_text(
+                '\n'.join(report_lines) + '\n', encoding='utf-8')
+        except OSError:
+            print('::warning::Emulator failure report could not be written')
         try:
             emu.run('shell', 'pidof', PACKAGE)
             print('::notice::Emulator-only game process present at failure diagnostics')
@@ -1082,7 +1094,8 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     exercise_emulator_cutout_insets(emu, output)
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:
-        raise RuntimeError('Godot emitted runtime errors; see emulator diagnostics')
+        raise RuntimeError(
+            f'Godot emitted {len(errors)} runtime error line(s); see emulator diagnostics')
     print(f'::notice::Emulator installed APK SHA-256 {sha}; landscape {before["width"]}x{before["height"]}; Back, touch buttons, held-move background cancellation/resume and single-finger look checks passed.')
     print('Android emulator smoke passed; this is not a physical-device or performance test.')
     probe_emulator_multitouch(emu)
