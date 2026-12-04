@@ -222,6 +222,92 @@ class SettingsRestartTests(unittest.TestCase):
         sleep.assert_called_once_with(2)
 
 
+class EmulatorRotationTests(unittest.TestCase):
+    class Fake:
+        def __init__(self, *, fail_guard=0, bad_screenshot=False):
+            self.calls, self.guards, self.fail_guard = [], 0, fail_guard
+            self.accel, self.user, self.sensor_rotation = '1', '0', 90
+            self.rotation, self.bad_screenshot = 90, bad_screenshot
+        def require_emulator(self):
+            self.guards += 1
+            self.calls.append(('guard',))
+            if self.guards == self.fail_guard: raise RuntimeError('not emulator')
+        def require_running(self): self.calls.append(('focused',))
+        def run(self, *args, **kwargs):
+            self.calls.append(args)
+            if args[:3] == ('shell', 'dumpsys', 'window'):
+                return ('WINDOW MANAGER DISPLAY CONTENTS\n'
+                        '  Display: mDisplayId=0 init=1080x2400 cur=2400x1080\n'
+                        f'    mRotation=ROTATION_{self.rotation}\n'
+                        '  Display: mDisplayId=2 init=1080x1920\n'
+                        '    mRotation=ROTATION_0\n')
+            if args[:3] == ('shell', 'settings', 'get'):
+                return self.accel if args[-1] == 'accelerometer_rotation' else self.user
+            if args[:3] == ('shell', 'settings', 'put'):
+                key, value = args[-2:]
+                if key == 'accelerometer_rotation':
+                    self.accel = value
+                    if value == '1': self.rotation = self.sensor_rotation
+                else:
+                    self.user = value
+                    if self.accel == '0': self.rotation = int(value) * 90
+                return ''
+            return ''
+        def screenshot(self, path):
+            self.calls.append(('screenshot', str(path)))
+            return {'width': 1280, 'height': 720, 'colors': 20 if not self.bad_screenshot else 1}
+
+    def test_parser_extracts_only_one_primary_display_rotation(self):
+        dump = ('Display: mDisplayId=2\n  mRotation=ROTATION_0\n'
+                'Display: mDisplayId=0\n  mRotation=ROTATION_270\n')
+        self.assertEqual(smoke.parse_primary_display_rotation(dump), 270)
+        for invalid in ('', 'Display: mDisplayId=0\n mRotation=ROTATION_45',
+                        'Display: mDisplayId=0\n mRotation=ROTATION_0\n mRotation=ROTATION_90',
+                        'Display: mDisplayId=2\n mRotation=ROTATION_90'):
+            self.assertIsNone(smoke.parse_primary_display_rotation(invalid))
+
+    def test_rotation_switches_and_restores_only_fixed_emulator_settings(self):
+        fake = self.Fake()
+        with patch.object(smoke.time, 'sleep'), redirect_stdout(io.StringIO()):
+            smoke.exercise_emulator_landscape_rotation(fake, Path('/tmp/unused'))
+        puts = [call[-2:] for call in fake.calls if call[:3] == ('shell', 'settings', 'put')]
+        self.assertEqual(puts, [
+            ('accelerometer_rotation', '0'), ('user_rotation', '3'),
+            ('accelerometer_rotation', '0'), ('user_rotation', '0'),
+            ('accelerometer_rotation', '1')])
+        self.assertEqual(fake.rotation, 90)
+        self.assertEqual(fake.accel, '1')
+        self.assertEqual(fake.user, '0')
+        self.assertEqual(fake.guards, 4)
+        self.assertEqual(sum(call[0] == 'screenshot' for call in fake.calls), 2)
+
+    def test_refuses_non_landscape_unknown_settings_and_guard_failures(self):
+        for rotation, accel, user in [(0, '1', '0'), (90, '2', '0'), (90, '1', '9')]:
+            fake = self.Fake()
+            fake.rotation, fake.accel, fake.user = rotation, accel, user
+            with self.assertRaises(RuntimeError):
+                smoke.exercise_emulator_landscape_rotation(fake, Path('/tmp/unused'))
+            self.assertFalse(any(call[:3] == ('shell', 'settings', 'put') for call in fake.calls))
+        fake = self.Fake(fail_guard=1)
+        with self.assertRaisesRegex(RuntimeError, 'not emulator'):
+            smoke.exercise_emulator_landscape_rotation(fake, Path('/tmp/unused'))
+        self.assertFalse(any(call[:3] == ('shell', 'settings', 'put') for call in fake.calls))
+        fake = self.Fake(fail_guard=2)
+        with self.assertRaisesRegex(RuntimeError, 'not emulator'):
+            smoke.exercise_emulator_landscape_rotation(fake, Path('/tmp/unused'))
+        self.assertFalse(any(call[:3] == ('shell', 'settings', 'put') for call in fake.calls))
+
+    def test_failure_after_rotation_still_restores_emulator_settings(self):
+        fake = self.Fake(bad_screenshot=True)
+        with patch.object(smoke.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'alternate landscape'):
+                smoke.exercise_emulator_landscape_rotation(fake, Path('/tmp/unused'))
+        self.assertEqual(fake.accel, '1')
+        self.assertEqual(fake.user, '0')
+        self.assertEqual(fake.rotation, 90)
+        self.assertEqual(sum(call[:3] == ('shell', 'settings', 'put') for call in fake.calls), 5)
+
+
 class EmulatorInstallSettlingTests(unittest.TestCase):
     def test_bounded_cli_value(self):
         self.assertEqual(smoke.settle_seconds('0'), 0)
