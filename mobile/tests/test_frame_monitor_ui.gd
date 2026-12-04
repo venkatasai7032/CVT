@@ -40,10 +40,10 @@ func run_test() -> void:
 			for i in range(12):
 				await process_frame
 			check(game.frame_monitor_label.visible and game.frame_monitor.summary().count > 0, "active gameplay records frame intervals")
-			check(game._android_frame_monitor_reported, "active gameplay marks monitor readiness")
 			game.frame_monitor_next_update = 0
 			await process_frame
 			check("MAIN last" in game.frame_monitor_label.text and "SESSION" in game.frame_monitor_label.text, "overlay distinguishes rolling and session aggregates")
+			check(game._android_frame_monitor_reported, "active gameplay marks monitor readiness")
 			game.pause_ui.pause_game()
 			var count: int = game.frame_monitor.summary().count
 			var session_count: int = game.frame_monitor.session_summary().count
