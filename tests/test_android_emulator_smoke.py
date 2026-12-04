@@ -706,8 +706,11 @@ class EmulatorCutoutTests(unittest.TestCase):
 
     def test_cutout_is_probed_rotated_and_restored(self):
         fake = self.Fake()
-        with patch.object(smoke.time, 'sleep'), redirect_stdout(io.StringIO()) as output:
+        with patch.object(smoke.time, 'sleep'), \
+                patch.object(smoke, 'relaunch_emulator_game') as relaunch, \
+                redirect_stdout(io.StringIO()) as output:
             self.assertTrue(smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused')))
+        self.assertEqual(relaunch.call_count, 2)
         self.assertIn('simulated cutout', output.getvalue())
         self.assertTrue(all(not enabled for enabled in fake.overlays.values()))
         self.assertEqual((fake.accel, fake.user), ('1', '0'))
@@ -733,7 +736,7 @@ class EmulatorCutoutTests(unittest.TestCase):
 
     def test_failed_overlay_enable_restores_and_propagates(self):
         fake = self.Fake(enable_fails=True)
-        with patch.object(smoke.time, 'sleep'):
+        with patch.object(smoke.time, 'sleep'), patch.object(smoke, 'relaunch_emulator_game'):
             with self.assertRaisesRegex(RuntimeError, 'overlay rejected'):
                 smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused'))
         self.assertTrue(all(not enabled for enabled in fake.overlays.values()))
@@ -742,7 +745,7 @@ class EmulatorCutoutTests(unittest.TestCase):
 
     def test_failed_overlay_restore_is_loud(self):
         fake = self.Fake(disable_ignored=True)
-        with patch.object(smoke.time, 'sleep'):
+        with patch.object(smoke.time, 'sleep'), patch.object(smoke, 'relaunch_emulator_game'):
             with self.assertRaisesRegex(RuntimeError, 'not restored'):
                 smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused'))
         self.assertTrue(fake.overlays[self.corner])
@@ -797,3 +800,42 @@ class EmulatorGameWaitTests(unittest.TestCase):
         with patch.object(smoke.time, 'monotonic', side_effect=[100, 131]):
             with self.assertRaisesRegex(RuntimeError, 'process absent'):
                 smoke.wait_for_emulator_game(Missing(), timeout=30)
+
+
+class EmulatorRelaunchTests(unittest.TestCase):
+    class Fake:
+        def __init__(self, *, launch='Status: ok'):
+            self.launch = launch
+            self.calls, self.guards, self.log_reads = [], 0, 0
+
+        def require_emulator(self):
+            self.guards += 1
+            self.calls.append(('guard',))
+
+        def require_running(self):
+            self.calls.append(('focused',))
+
+        def run(self, *args, **kwargs):
+            self.calls.append(args)
+            if args[0] == 'logcat':
+                self.log_reads += 1
+                return 'VP_ANDROID_RENDER_READY' * (self.log_reads - 1)
+            if args[:3] == ('shell', 'am', 'start'):
+                return self.launch
+            return ''
+
+    def test_relaunch_force_stops_then_waits_for_fresh_render(self):
+        fake = self.Fake()
+        with patch.object(smoke.time, 'sleep'):
+            smoke.relaunch_emulator_game(fake)
+        force_stop = fake.calls.index(('shell', 'am', 'force-stop', smoke.PACKAGE))
+        start = next(i for i, call in enumerate(fake.calls)
+                     if call[:3] == ('shell', 'am', 'start'))
+        self.assertLess(force_stop, start)
+        self.assertGreaterEqual(fake.log_reads, 2)
+        self.assertEqual(fake.guards, 3)
+
+    def test_relaunch_rejects_failed_launch(self):
+        fake = self.Fake(launch='Error: activity not started')
+        with self.assertRaisesRegex(RuntimeError, 'did not report success'):
+            smoke.relaunch_emulator_game(fake)

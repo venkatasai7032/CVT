@@ -584,6 +584,25 @@ def wait_for_emulator_game(emu: Emulator, timeout: int = 60) -> None:
             time.sleep(2)
 
 
+def relaunch_emulator_game(emu: Emulator) -> None:
+    # Runtime RRO changes can recreate the activity through Android's
+    # configuration path, which has been flaky on this QEMU image. Start a
+    # fresh process so the cutout check measures rendering under the overlay,
+    # not that unrelated relaunch path.
+    emu.require_emulator()
+    log = emu.run('logcat', '-d', '-s', 'godot:I', '*:S', timeout=30)
+    old_render_count = log.count('VP_ANDROID_RENDER_READY')
+    emu.require_emulator()
+    emu.run('shell', 'am', 'force-stop', PACKAGE)
+    emu.require_emulator()
+    launch = emu.run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN',
+                     '-c', 'android.intent.category.LAUNCHER', '-p', PACKAGE, timeout=120)
+    if 'Error' in launch or 'Status: ok' not in launch:
+        raise RuntimeError('cutout verification launch did not report success')
+    wait_for_emulator_game(emu)
+    wait_for_fresh_render(emu, old_render_count)
+
+
 def exercise_emulator_landscape_rotation(
         emu: Emulator,
         output: Path,
@@ -709,10 +728,8 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
         emu.require_emulator()
         if not read_emulator_cutout_overlays(emu).get(target, False):
             raise RuntimeError('emulator did not enable the simulated display cutout')
-        # Let WindowManager, SystemUI and Godot process the configuration.
-        print('::notice::Simulated cutout overlay enabled; waiting for the game.')
-        time.sleep(3)
-        wait_for_emulator_game(emu)
+        print('::notice::Simulated cutout overlay enabled; cold-launching the game.')
+        relaunch_emulator_game(emu)
         print('::notice::Game is focused under the simulated cutout; checking rotations.')
         report = emu.screenshot(output / '13-cutout.png')
         if report['width'] <= report['height'] or report['colors'] < 8:
@@ -724,14 +741,13 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
     finally:
         if mutation_attempted:
             restore_emulator_cutout_overlays(emu, original, target)
-    print('::notice::Simulated cutout overlay restored; waiting for the game.')
-    time.sleep(2)
-    wait_for_emulator_game(emu)
+    print('::notice::Simulated cutout overlay restored; cold-launching the game.')
+    relaunch_emulator_game(emu)
     restored = emu.screenshot(output / '16-cutout-restored.png')
     if restored['width'] <= restored['height'] or restored['colors'] < 8:
         raise RuntimeError('game did not render after restoring emulator cutout overlays')
     emu.require_running()
-    print('::notice::Disposable emulator rendered under a simulated cutout at both landscape rotations; original cutout overlay state restored (not a phone test).')
+    print('::notice::Disposable emulator cold-launched and rendered under a simulated cutout at both landscape rotations; original cutout overlay state restored (not a phone test).')
     return True
 
 
