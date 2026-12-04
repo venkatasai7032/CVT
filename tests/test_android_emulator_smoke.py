@@ -160,6 +160,35 @@ class TouchMarkerTests(unittest.TestCase):
                 smoke.wait_for_marker(Fake(), 'VP_ANDROID_TOUCH_LOOKED', timeout=0.5)
 
 
+class EmulatorInstallSettlingTests(unittest.TestCase):
+    def test_bounded_cli_value(self):
+        self.assertEqual(smoke.settle_seconds('0'), 0)
+        self.assertEqual(smoke.settle_seconds('30'), 30)
+        for value in ('-1', '31', '1.5', 'secret'):
+            with self.assertRaises(smoke.argparse.ArgumentTypeError):
+                smoke.settle_seconds(value)
+
+    def test_wait_requires_guard_and_never_waits_on_guard_failure(self):
+        class Fake:
+            def __init__(self, ok): self.ok, self.calls = ok, 0
+            def require_emulator(self):
+                self.calls += 1
+                if not self.ok: raise RuntimeError('not emulator')
+        fake = Fake(True)
+        with patch.object(smoke.time, 'sleep') as sleeper, redirect_stdout(io.StringIO()):
+            smoke.wait_after_emulator_install(fake, 15)
+        self.assertEqual(fake.calls, 1)
+        sleeper.assert_called_once_with(15)
+        fake = Fake(False)
+        with patch.object(smoke.time, 'sleep') as sleeper, self.assertRaises(RuntimeError):
+            smoke.wait_after_emulator_install(fake, 15)
+        sleeper.assert_not_called()
+        with patch.object(smoke.time, 'sleep') as sleeper:
+            smoke.wait_after_emulator_install(fake, 0)
+            with self.assertRaises(ValueError): smoke.wait_after_emulator_install(fake, 31)
+        sleeper.assert_not_called()
+
+
 class StartupDiagnosticsTests(unittest.TestCase):
     def test_allowlisted_events_only_no_private_content(self):
         logs = """V/Godot   (  123): OnCreate: private-host

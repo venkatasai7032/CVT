@@ -483,7 +483,28 @@ def exercise_emulator_multitouch(emu: Emulator, dex: Path) -> None:
             print('::warning::Could not remove emulator-only input injector')
 
 
-def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = None) -> None:
+def settle_seconds(value: str) -> int:
+    try:
+        seconds = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError('settle time must be an integer') from exc
+    if not 0 <= seconds <= 30:
+        raise argparse.ArgumentTypeError('settle time must be between 0 and 30 seconds')
+    return seconds
+
+
+def wait_after_emulator_install(emu: Emulator, seconds: int) -> None:
+    # A CI-only experiment, not a solution to Android activity recreation.
+    # Recheck the fixed QEMU target before doing anything to the emulator.
+    if not isinstance(seconds, int) or not 0 <= seconds <= 30:
+        raise ValueError('invalid emulator install settle time')
+    if seconds:
+        emu.require_emulator()
+        print(f'::notice::Disposable emulator install settling experiment: wait {seconds} seconds; this does not prove startup reliability.')
+        time.sleep(seconds)
+
+
+def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = None, install_settle_seconds: int = 0) -> None:
     if not apk.is_file() or apk.stat().st_size == 0:
         raise RuntimeError('debug APK missing')
     emu = Emulator(adb)
@@ -505,6 +526,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     result = emu.run('install', '-r', str(apk), timeout=180)
     if 'Success' not in result:
         raise RuntimeError('APK installation did not report success')
+    wait_after_emulator_install(emu, install_settle_seconds)
     launch = emu.run('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', PACKAGE, timeout=120)
     if 'Error' in launch or 'Status: ok' not in launch:
         raise RuntimeError('launch did not report success')
@@ -597,9 +619,10 @@ def main() -> int:
     parser.add_argument('--apk', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--multitouch-dex', type=Path, help='optional CI-only framework input injector')
+    parser.add_argument('--install-settle-seconds', type=settle_seconds, default=0, help='experimental QEMU-only delay after APK install (0-30 seconds)')
     args = parser.parse_args()
     try:
-        run_smoke(args.adb, args.apk, args.output, args.multitouch_dex)
+        run_smoke(args.adb, args.apk, args.output, args.multitouch_dex, args.install_settle_seconds)
     except (RuntimeError, OSError, ValueError, zlib.error, subprocess.TimeoutExpired) as exc:
         print(f'FAIL: emulator smoke: {exc}', file=sys.stderr)
         screenshots = sorted(args.output.glob('*.png')) if args.output.is_dir() else []
