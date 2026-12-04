@@ -244,7 +244,14 @@ def startup_window_events(log: str) -> list[str]:
             reason = ':config_or_relaunch'
         elif re.search(r'finish', message, re.IGNORECASE):
             reason = ':finish'
-        events.append(match.group(1) + reason)
+        label = match.group(1) + reason
+        if match.group(1) in ('wm_relaunch_activity', 'wm_relaunch_resume_activity'):
+            # AOSP logs the config-change mask as the final hex field. Only
+            # include that bounded numeric field, never the original record.
+            mask = re.search(r'org\.vicepatrol\.mobile/[^,\]\s]+,\s*(?:0x)?([0-9a-fA-F]{1,8})\s*\]\s*$', message)
+            if mask:
+                label += ':mask=0x' + mask.group(1).lower()
+        events.append(label)
     return events[-35:]
 
 

@@ -181,13 +181,13 @@ V/Godot(123): This private log must never appear
 
     def test_window_events_only_expose_fixed_labels_for_exact_package(self):
         log = """I/wm_create_activity(  88): [0,123,2,org.vicepatrol.mobile/com.godot.game.GodotApp,secret-intent]
-I/wm_relaunch_activity(  88): [0,123,2,org.vicepatrol.mobile/com.godot.game.GodotApp,orientation]
+I/wm_relaunch_activity(  88): [0,123,2,org.vicepatrol.mobile/com.godot.game.GodotApp,40000200]
 I/wm_destroy_activity(  88): [0,123,2,org.vicepatrol.mobile/com.godot.game.GodotApp,config-change-private]
 I/wm_destroy_activity(  88): [0,123,2,notorg.vicepatrol.mobile/Other,finish]
 I/wm_create_activity(  88): [0,123,2,org.vicepatrol.mobile.other/Other,private]
 I/other(88): org.vicepatrol.mobile/com.godot.game.GodotApp secret
 """
-        self.assertEqual(smoke.startup_window_events(log), ['wm_create_activity', 'wm_relaunch_activity',
+        self.assertEqual(smoke.startup_window_events(log), ['wm_create_activity', 'wm_relaunch_activity:mask=0x40000200',
                                                             'wm_destroy_activity:config_or_relaunch'])
         self.assertEqual(len(smoke.startup_window_events(log * 50)), 35)
         self.assertNotIn('private', repr(smoke.startup_window_events(log)))
