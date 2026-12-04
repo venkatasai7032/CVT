@@ -640,3 +640,133 @@ class EmulatorGuardTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class EmulatorCutoutTests(unittest.TestCase):
+    corner = smoke.CUTOUT_OVERLAY_PREFIX + 'corner'
+    tall = smoke.CUTOUT_OVERLAY_PREFIX + 'tall'
+
+    class Fake:
+        def __init__(self, *, overlays=None, list_fails=False, enable_fails=False,
+                     disable_ignored=False, fail_guard=0):
+            self.overlays = dict(overlays if overlays is not None else {
+                EmulatorCutoutTests.corner: False,
+                EmulatorCutoutTests.tall: False,
+            })
+            self.list_fails, self.enable_fails = list_fails, enable_fails
+            self.disable_ignored, self.fail_guard = disable_ignored, fail_guard
+            self.calls, self.guards = [], 0
+            self.accel, self.user = '1', '0'
+
+        def require_emulator(self):
+            self.guards += 1
+            self.calls.append(('guard',))
+            if self.guards == self.fail_guard:
+                raise RuntimeError('not emulator')
+
+        def require_running(self):
+            self.calls.append(('focused',))
+
+        def run(self, *args, **kwargs):
+            self.calls.append(args)
+            if args[:3] == ('shell', 'settings', 'get'):
+                return self.accel if args[-1] == 'accelerometer_rotation' else self.user
+            if args[:3] == ('shell', 'settings', 'put'):
+                key, value = args[-2:]
+                if key == 'accelerometer_rotation':
+                    self.accel = value
+                else:
+                    self.user = value
+                return ''
+            if args[:3] == ('shell', 'cmd', 'overlay'):
+                if args[3] == 'list':
+                    if self.list_fails:
+                        raise RuntimeError('overlay command unavailable')
+                    return '\n'.join(
+                        f"[{'x' if enabled else ' '}] {package}"
+                        for package, enabled in sorted(self.overlays.items()))
+                if args[3] == 'enable-exclusive':
+                    if self.enable_fails:
+                        raise RuntimeError('overlay rejected')
+                    target = args[-1]
+                    if target not in self.overlays:
+                        raise RuntimeError('unknown overlay')
+                    for package in self.overlays:
+                        self.overlays[package] = package == target
+                    return ''
+                if args[3] == 'disable':
+                    if not self.disable_ignored and args[-1] in self.overlays:
+                        self.overlays[args[-1]] = False
+                    return ''
+            return ''
+
+        def screenshot(self, path):
+            self.calls.append(('screenshot', str(path)))
+            return {'width': 1280, 'height': 720, 'colors': 20}
+
+    def test_cutout_is_probed_rotated_and_restored(self):
+        fake = self.Fake()
+        with patch.object(smoke.time, 'sleep'), redirect_stdout(io.StringIO()) as output:
+            self.assertTrue(smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused')))
+        self.assertIn('simulated cutout', output.getvalue())
+        self.assertTrue(all(not enabled for enabled in fake.overlays.values()))
+        self.assertEqual((fake.accel, fake.user), ('1', '0'))
+        self.assertIn(
+            ('shell', 'cmd', 'overlay', 'enable-exclusive', '--category', self.corner),
+            fake.calls)
+        self.assertIn(('shell', 'cmd', 'overlay', 'disable', self.corner), fake.calls)
+        screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
+        for name in ('13-cutout.png', '14-cutout-rotation-90.png',
+                     '14-cutout-rotation-270.png', '15-cutout-landscape-restored.png',
+                     '16-cutout-restored.png'):
+            self.assertTrue(any(name in path for path in screenshots), name)
+
+    def test_unavailable_probe_or_overlay_is_skipped_without_writes(self):
+        for fake in (self.Fake(overlays={}), self.Fake(list_fails=True)):
+            with patch.object(smoke.time, 'sleep'), redirect_stdout(io.StringIO()) as output:
+                self.assertFalse(smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused')))
+            self.assertIn('skipped', output.getvalue())
+            self.assertFalse(any(
+                call[:3] == ('shell', 'cmd', 'overlay') and call[3] != 'list'
+                for call in fake.calls))
+            self.assertFalse(any(call[0] == 'screenshot' for call in fake.calls))
+
+    def test_failed_overlay_enable_restores_and_propagates(self):
+        fake = self.Fake(enable_fails=True)
+        with patch.object(smoke.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'overlay rejected'):
+                smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused'))
+        self.assertTrue(all(not enabled for enabled in fake.overlays.values()))
+        self.assertIn(('shell', 'cmd', 'overlay', 'disable', self.corner), fake.calls)
+        self.assertFalse(any(call[0] == 'screenshot' for call in fake.calls))
+
+    def test_failed_overlay_restore_is_loud(self):
+        fake = self.Fake(disable_ignored=True)
+        with patch.object(smoke.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'not restored'):
+                smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused'))
+        self.assertTrue(fake.overlays[self.corner])
+
+    def test_guard_failure_before_probe_or_mutation(self):
+        fake = self.Fake(fail_guard=1)
+        with self.assertRaisesRegex(RuntimeError, 'not emulator'):
+            smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused'))
+        self.assertFalse(any(call[:3] == ('shell', 'cmd', 'overlay') for call in fake.calls))
+        fake = self.Fake(fail_guard=2)
+        with self.assertRaisesRegex(RuntimeError, 'not emulator'):
+            smoke.exercise_emulator_cutout_insets(fake, Path('/tmp/unused'))
+        self.assertFalse(any(
+            call[:3] == ('shell', 'cmd', 'overlay') and call[3] != 'list'
+            for call in fake.calls))
+
+    def test_overlay_parser_is_strict(self):
+        listing = '\n'.join((
+            'com.android.internal.display.cutout.emulation.corner',
+            f'[ ] {self.corner}',
+            f'[x] {self.tall}',
+            '[x] com.android.internal.display.cutout.emulation.evil;reboot',
+            '[x] com.example.unrelated',
+        ))
+        self.assertEqual(
+            smoke.parse_emulator_cutout_overlays(listing),
+            {self.corner: False, self.tall: True})

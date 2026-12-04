@@ -551,7 +551,13 @@ def exercise_emulator_settings_restart(emu: Emulator, output: Path) -> None:
     print('::notice::Disposable emulator settings saved and reloaded after a new game process (not a phone test).')
 
 
-def exercise_emulator_landscape_rotation(emu: Emulator, output: Path) -> None:
+def exercise_emulator_landscape_rotation(
+        emu: Emulator,
+        output: Path,
+        *,
+        prefix: str = '11-landscape-rotation',
+        restored_name: str = '12-landscape-restored',
+) -> None:
     # Rotate only the fixed disposable emulator, then restore its prior system
     # settings in a finally block. The game must remain usable under both
     # Android landscape rotation requests; this is not a phone orientation test.
@@ -576,7 +582,7 @@ def exercise_emulator_landscape_rotation(emu: Emulator, output: Path) -> None:
             # Let WindowManager apply the setting and Godot process the resize.
             time.sleep(3)
             emu.require_running()
-            report = emu.screenshot(output / f'11-landscape-rotation-{degrees}.png')
+            report = emu.screenshot(output / f'{prefix}-{degrees}.png')
             if report['width'] <= report['height'] or report['colors'] < 8:
                 raise RuntimeError(f'game did not render a nonuniform landscape scene at requested rotation {degrees}')
             emu.require_running()
@@ -594,11 +600,103 @@ def exercise_emulator_landscape_rotation(emu: Emulator, output: Path) -> None:
                 raise RuntimeError('emulator rotation settings were not restored')
     time.sleep(2)
     emu.require_running()
-    restored = emu.screenshot(output / '12-landscape-restored.png')
+    restored = emu.screenshot(output / f'{restored_name}.png')
     if restored['width'] <= restored['height'] or restored['colors'] < 8:
         raise RuntimeError('game did not render after restoring emulator orientation settings')
     emu.require_running()
     print('::notice::Disposable emulator rendered under both landscape rotation settings; original rotation settings restored (not a phone test).')
+
+
+CUTOUT_OVERLAY_PREFIX = 'com.android.internal.display.cutout.emulation.'
+CUTOUT_OVERLAY_PATTERN = re.compile(
+    r'^\[([ xX])\]\s+(' + re.escape(CUTOUT_OVERLAY_PREFIX) + r'[a-z0-9_]+)$')
+
+
+def parse_emulator_cutout_overlays(listing: str) -> dict[str, bool]:
+    # `cmd overlay list` is system state, not app data. Only retain strict
+    # emulation package names and enabled bits; never echo the raw listing.
+    overlays = {}
+    for line in listing.splitlines():
+        match = CUTOUT_OVERLAY_PATTERN.fullmatch(line.strip())
+        if match:
+            overlays[match.group(2)] = match.group(1).lower() == 'x'
+    return overlays
+
+
+def read_emulator_cutout_overlays(emu: Emulator) -> dict[str, bool]:
+    return parse_emulator_cutout_overlays(
+        emu.run('shell', 'cmd', 'overlay', 'list', timeout=30))
+
+
+def choose_cutout_emulation(overlays: dict[str, bool]) -> str:
+    for suffix in ('corner', 'hole', 'tall', 'double', 'waterfall'):
+        candidate = CUTOUT_OVERLAY_PREFIX + suffix
+        if candidate in overlays:
+            return candidate
+    return min(overlays)
+
+
+def restore_emulator_cutout_overlays(
+        emu: Emulator, original: dict[str, bool], target: str) -> None:
+    # Restore only this emulation category. A guard failure must be loud and
+    # must not lead to writes to a target no longer identified as QEMU.
+    emu.require_emulator()
+    originally_enabled = sorted(package for package, enabled in original.items() if enabled)
+    if originally_enabled:
+        emu.run('shell', 'cmd', 'overlay', 'enable-exclusive', '--category',
+                originally_enabled[0])
+    else:
+        emu.run('shell', 'cmd', 'overlay', 'disable', target)
+    emu.require_emulator()
+    if read_emulator_cutout_overlays(emu) != original:
+        raise RuntimeError('emulator cutout overlay state was not restored')
+
+
+def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
+    # Probe for AOSP's emulator cutout RROs and, only if present, check that
+    # the game stays focused and renders under a simulated cutout and both
+    # landscape rotations. This does not establish real cutout/inset usability,
+    # touch behavior, or frame pacing on a phone.
+    emu.require_emulator()
+    emu.require_running()
+    try:
+        original = read_emulator_cutout_overlays(emu)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        print('::warning::Disposable emulator cutout overlay probe unavailable; simulated cutout check skipped (not a phone test).')
+        return False
+    if not original:
+        print('::warning::Disposable emulator image exposes no recognized cutout emulation overlay; simulated cutout check skipped (not a phone test).')
+        return False
+    target = choose_cutout_emulation(original)
+    emu.require_emulator()
+    mutation_attempted = False
+    try:
+        mutation_attempted = True
+        emu.run('shell', 'cmd', 'overlay', 'enable-exclusive', '--category', target)
+        emu.require_emulator()
+        if not read_emulator_cutout_overlays(emu).get(target, False):
+            raise RuntimeError('emulator did not enable the simulated display cutout')
+        # Let WindowManager, SystemUI and Godot process the configuration.
+        time.sleep(3)
+        emu.require_running()
+        report = emu.screenshot(output / '13-cutout.png')
+        if report['width'] <= report['height'] or report['colors'] < 8:
+            raise RuntimeError('game did not render a nonuniform landscape scene under simulated cutout')
+        emu.require_running()
+        exercise_emulator_landscape_rotation(
+            emu, output, prefix='14-cutout-rotation',
+            restored_name='15-cutout-landscape-restored')
+    finally:
+        if mutation_attempted:
+            restore_emulator_cutout_overlays(emu, original, target)
+    time.sleep(2)
+    emu.require_running()
+    restored = emu.screenshot(output / '16-cutout-restored.png')
+    if restored['width'] <= restored['height'] or restored['colors'] < 8:
+        raise RuntimeError('game did not render after restoring emulator cutout overlays')
+    emu.require_running()
+    print('::notice::Disposable emulator rendered under a simulated cutout at both landscape rotations; original cutout overlay state restored (not a phone test).')
+    return True
 
 
 def settle_seconds(value: str) -> int:
@@ -725,6 +823,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
         exercise_emulator_multitouch(emu, multitouch_dex)
     exercise_emulator_settings_restart(emu, output)
     exercise_emulator_landscape_rotation(emu, output)
+    exercise_emulator_cutout_insets(emu, output)
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:
         raise RuntimeError('Godot emitted runtime errors; see emulator diagnostics')
