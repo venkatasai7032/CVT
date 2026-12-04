@@ -609,6 +609,7 @@ def exercise_emulator_landscape_rotation(
         *,
         prefix: str = '11-landscape-rotation',
         restored_name: str = '12-landscape-restored',
+        touch_check: bool = False,
 ) -> None:
     # Rotate only the fixed disposable emulator, then restore its prior system
     # settings in a finally block. The game must remain usable under both
@@ -638,6 +639,8 @@ def exercise_emulator_landscape_rotation(
             if report['width'] <= report['height'] or report['colors'] < 8:
                 raise RuntimeError(f'game did not render a nonuniform landscape scene at requested rotation {degrees}')
             emu.require_running()
+            if touch_check:
+                exercise_emulator_rotation_touch(emu, output, degrees, report)
     finally:
         if settings_may_have_changed:
             # A guard failure on restoration must fail loudly; never issue
@@ -656,7 +659,10 @@ def exercise_emulator_landscape_rotation(
     if restored['width'] <= restored['height'] or restored['colors'] < 8:
         raise RuntimeError('game did not render after restoring emulator orientation settings')
     emu.require_running()
-    print('::notice::Disposable emulator rendered under both landscape rotation settings; original rotation settings restored (not a phone test).')
+    if touch_check:
+        print('::notice::Disposable emulator rendered and completed pause/resume touch checks at both landscape rotations; original rotation settings restored (not a phone test).')
+    else:
+        print('::notice::Disposable emulator rendered under both landscape rotation settings; original rotation settings restored (not a phone test).')
 
 
 SAFE_AREA_MARKER = 'VP_ANDROID_SAFE_AREA'
@@ -708,6 +714,44 @@ def require_valid_safe_area(
     x, y, w, h = area
     if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > width or y + h > height:
         raise RuntimeError(f'{label} safe area was outside the rendered landscape viewport')
+
+
+def pause_button_center(area: tuple[int, int, int, int]) -> tuple[int, int]:
+    # Mirror PauseUI.apply_safe_layout for the fixed 130x54 pause button.
+    x, y, width, height = area
+    margin_x = min(20.0, width / 8.0)
+    margin_y = min(20.0, height / 8.0)
+    available_x = max(0.0, width - margin_x * 2.0)
+    available_y = max(0.0, height - margin_y * 2.0)
+    scale = min(1.0, available_x / 130.0, available_y / 54.0)
+    if scale <= 0.0:
+        raise RuntimeError('safe area leaves no room for the pause button')
+    drawn_width, drawn_height = 130.0 * scale, 54.0 * scale
+    return (round(x + width - margin_x - drawn_width / 2.0),
+            round(y + margin_y + drawn_height / 2.0))
+
+
+def exercise_emulator_rotation_touch(
+        emu: Emulator, output: Path, degrees: int,
+        before: dict) -> None:
+    # Exercise the actual top-right pause target after rotation, then resume
+    # via Android Back. Coordinates come from the app-reported safe area, not
+    # an assumed cutout layout.
+    areas = read_safe_area_markers(emu)
+    area = areas[-1] if areas else (0, 0, 1280, 720)
+    require_valid_safe_area(area, before['width'], before['height'], 'rotation-touch')
+    tap_x, tap_y = pause_button_center(area)
+    emu.require_running()
+    emu.run('shell', 'input', 'touchscreen', 'tap', str(tap_x), str(tap_y))
+    time.sleep(2)
+    emu.require_running()
+    paused = emu.screenshot(output / f'rotation-{degrees}-paused.png')
+    require_paused_view(before, paused)
+    emu.run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    time.sleep(2)
+    emu.require_running()
+    resumed = emu.screenshot(output / f'rotation-{degrees}-resumed.png')
+    require_resumed_view(before, resumed)
 
 
 CUTOUT_OVERLAY_PREFIX = 'com.android.internal.display.cutout.emulation.'
@@ -946,7 +990,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     if multitouch_dex is not None:
         exercise_emulator_multitouch(emu, multitouch_dex)
     exercise_emulator_settings_restart(emu, output)
-    exercise_emulator_landscape_rotation(emu, output)
+    exercise_emulator_landscape_rotation(emu, output, touch_check=True)
     exercise_emulator_cutout_insets(emu, output)
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:

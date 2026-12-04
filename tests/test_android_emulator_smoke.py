@@ -817,6 +817,58 @@ class EmulatorGameWaitTests(unittest.TestCase):
                 smoke.wait_for_emulator_game(Missing(), timeout=30)
 
 
+class RotationTouchTests(unittest.TestCase):
+    class Fake:
+        def __init__(self, *, pauses=True):
+            self.paused = False
+            self.pauses = pauses
+            self.calls = []
+
+        def require_running(self):
+            self.calls.append(('focused',))
+
+        def run(self, *args, **kwargs):
+            self.calls.append(args)
+            if args[:3] == ('shell', 'input', 'touchscreen') and self.pauses:
+                self.paused = True
+            elif args[:3] == ('shell', 'input', 'keyevent'):
+                self.paused = False
+            return ''
+
+        def screenshot(self, path):
+            self.calls.append(('screenshot', str(path)))
+            return {'width': 1280, 'height': 720, 'colors': 20,
+                    'mean': 0.2 if self.paused else 0.5}
+
+    def test_pause_center_matches_safe_layout(self):
+        self.assertEqual(smoke.pause_button_center((0, 0, 1280, 720)), (1195, 47))
+        self.assertEqual(smoke.pause_button_center((100, 50, 1000, 600)), (1015, 97))
+        with self.assertRaisesRegex(RuntimeError, 'no room'):
+            smoke.pause_button_center((0, 0, 0, 0))
+
+    def test_rotation_touch_pauses_and_resumes(self):
+        fake = self.Fake()
+        with patch.object(smoke.time, 'sleep'):
+            smoke.exercise_emulator_rotation_touch(
+                fake, Path('/tmp/unused'), 90,
+                {'width': 1280, 'height': 720, 'colors': 20, 'mean': 0.5})
+        self.assertIn(
+            ('shell', 'input', 'touchscreen', 'tap', '1195', '47'), fake.calls)
+        self.assertIn(
+            ('shell', 'input', 'keyevent', 'KEYCODE_BACK'), fake.calls)
+        screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
+        self.assertTrue(any('rotation-90-paused.png' in path for path in screenshots))
+        self.assertTrue(any('rotation-90-resumed.png' in path for path in screenshots))
+
+    def test_rotation_touch_fails_if_pause_does_not_render(self):
+        fake = self.Fake(pauses=False)
+        with patch.object(smoke.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'darker overlay'):
+                smoke.exercise_emulator_rotation_touch(
+                    fake, Path('/tmp/unused'), 270,
+                    {'width': 1280, 'height': 720, 'colors': 20, 'mean': 0.5})
+
+
 class SafeAreaMarkerTests(unittest.TestCase):
     def test_parser_accepts_only_bounded_geometry(self):
         log = '\n'.join((
