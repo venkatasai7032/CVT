@@ -551,6 +551,21 @@ def exercise_emulator_settings_restart(emu: Emulator, output: Path) -> None:
     print('::notice::Disposable emulator settings saved and reloaded after a new game process (not a phone test).')
 
 
+def wait_for_emulator_game(emu: Emulator, timeout: int = 60) -> None:
+    # Enabling a display overlay or changing configuration can recreate the
+    # activity. Poll through transient process/focus absence instead of
+    # treating a mid-relaunch snapshot as a game crash.
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            emu.require_running()
+            return
+        except RuntimeError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(2)
+
+
 def exercise_emulator_landscape_rotation(
         emu: Emulator,
         output: Path,
@@ -581,7 +596,7 @@ def exercise_emulator_landscape_rotation(
                 raise RuntimeError('emulator did not accept the requested landscape rotation')
             # Let WindowManager apply the setting and Godot process the resize.
             time.sleep(3)
-            emu.require_running()
+            wait_for_emulator_game(emu)
             report = emu.screenshot(output / f'{prefix}-{degrees}.png')
             if report['width'] <= report['height'] or report['colors'] < 8:
                 raise RuntimeError(f'game did not render a nonuniform landscape scene at requested rotation {degrees}')
@@ -599,7 +614,7 @@ def exercise_emulator_landscape_rotation(
                     or emu.run('shell', 'settings', 'get', 'system', 'user_rotation') != original_user):
                 raise RuntimeError('emulator rotation settings were not restored')
     time.sleep(2)
-    emu.require_running()
+    wait_for_emulator_game(emu)
     restored = emu.screenshot(output / f'{restored_name}.png')
     if restored['width'] <= restored['height'] or restored['colors'] < 8:
         raise RuntimeError('game did not render after restoring emulator orientation settings')
@@ -678,7 +693,7 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
             raise RuntimeError('emulator did not enable the simulated display cutout')
         # Let WindowManager, SystemUI and Godot process the configuration.
         time.sleep(3)
-        emu.require_running()
+        wait_for_emulator_game(emu)
         report = emu.screenshot(output / '13-cutout.png')
         if report['width'] <= report['height'] or report['colors'] < 8:
             raise RuntimeError('game did not render a nonuniform landscape scene under simulated cutout')
@@ -690,7 +705,7 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
         if mutation_attempted:
             restore_emulator_cutout_overlays(emu, original, target)
     time.sleep(2)
-    emu.require_running()
+    wait_for_emulator_game(emu)
     restored = emu.screenshot(output / '16-cutout-restored.png')
     if restored['width'] <= restored['height'] or restored['colors'] < 8:
         raise RuntimeError('game did not render after restoring emulator cutout overlays')

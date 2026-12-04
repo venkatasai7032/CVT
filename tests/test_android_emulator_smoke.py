@@ -770,3 +770,30 @@ class EmulatorCutoutTests(unittest.TestCase):
         self.assertEqual(
             smoke.parse_emulator_cutout_overlays(listing),
             {self.corner: False, self.tall: True})
+
+
+class EmulatorGameWaitTests(unittest.TestCase):
+    def test_waits_through_transient_relaunch(self):
+        class Flaky:
+            def __init__(self):
+                self.attempts = 0
+
+            def require_running(self):
+                self.attempts += 1
+                if self.attempts < 3:
+                    raise RuntimeError('activity is relaunching')
+
+        fake = Flaky()
+        with patch.object(smoke.time, 'sleep') as sleep:
+            smoke.wait_for_emulator_game(fake, timeout=10)
+        self.assertEqual(fake.attempts, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_timeout_reraises_last_liveness_failure(self):
+        class Missing:
+            def require_running(self):
+                raise RuntimeError('process absent')
+
+        with patch.object(smoke.time, 'monotonic', side_effect=[100, 131]):
+            with self.assertRaisesRegex(RuntimeError, 'process absent'):
+                smoke.wait_for_emulator_game(Missing(), timeout=30)
