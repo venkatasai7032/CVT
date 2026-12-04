@@ -295,12 +295,14 @@ class EmulatorRotationTests(unittest.TestCase):
         self.assertEqual(len(backs), 5)
         homes = [call for call in fake.calls
                  if call[:4] == ('shell', 'input', 'keyevent', 'KEYCODE_HOME')]
-        self.assertEqual(len(homes), 2)
+        self.assertEqual(len(homes), 4)
         screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
         for name in ('rotation-90-background-paused.png',
                      'rotation-90-foreground-resumed.png',
                      'rotation-270-background-paused.png',
                      'rotation-270-foreground-resumed.png',
+                     'rotation-paused-90-background.png',
+                     'rotation-paused-270-background.png',
                      'landscape-rotation-paused-90.png',
                      'landscape-rotation-paused-270.png',
                      'landscape-restored-resumed.png'):
@@ -913,9 +915,10 @@ class RotationTouchTests(unittest.TestCase):
 
 class RotationLifecycleTests(unittest.TestCase):
     class Fake:
-        def __init__(self, *, restarts=False, pauses=True, fail_guard=False):
+        def __init__(self, *, restarts=False, pauses=True, fail_guard=False,
+                     initially_paused=False):
             self.restarts, self.pauses, self.fail_guard = restarts, pauses, fail_guard
-            self.paused = False
+            self.paused = initially_paused
             self.pid = '101'
             self.calls = []
 
@@ -965,6 +968,22 @@ class RotationLifecycleTests(unittest.TestCase):
             'rotation-90-background-paused.png' in path for path in screenshots))
         self.assertTrue(any(
             'rotation-90-foreground-resumed.png' in path for path in screenshots))
+
+    def test_background_while_paused_stays_paused_without_back(self):
+        fake = self.Fake(initially_paused=True)
+        paused_before = {'width': 1280, 'height': 720, 'colors': 20, 'mean': 0.5}
+        with patch.object(smoke.time, 'sleep'):
+            result = smoke.exercise_emulator_paused_lifecycle(
+                fake, Path('/tmp/unused'), 270, paused_before)
+        self.assertEqual(result['mean'], 0.2)
+        self.assertIn(
+            ('shell', 'input', 'keyevent', 'KEYCODE_HOME'), fake.calls)
+        self.assertNotIn(
+            ('shell', 'input', 'keyevent', 'KEYCODE_BACK'), fake.calls)
+        screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
+        self.assertTrue(any(
+            'rotation-paused-270-background.png' in path
+            for path in screenshots))
 
     def test_background_return_requires_same_process(self):
         fake = self.Fake(restarts=True)

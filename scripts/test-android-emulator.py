@@ -662,6 +662,8 @@ def exercise_emulator_landscape_rotation(
                 paused = emu.screenshot(output / f'{prefix}-paused-{degrees}.png')
                 require_paused_view(paused_baseline, paused)
                 emu.require_running()
+                exercise_emulator_paused_lifecycle(
+                    emu, output, degrees, paused_baseline)
     finally:
         if settings_may_have_changed:
             # A guard failure on restoration must fail loudly; never issue
@@ -685,7 +687,7 @@ def exercise_emulator_landscape_rotation(
         raise RuntimeError('game did not render after restoring emulator orientation settings')
     emu.require_running()
     if touch_check:
-        print('::notice::Disposable emulator rendered and completed pause/resume touch plus HOME/foreground lifecycle checks at both landscape rotations, including rotating while paused; original rotation settings restored (not a phone test).')
+        print('::notice::Disposable emulator rendered and completed pause/resume touch plus active/paused HOME/foreground lifecycle checks at both landscape rotations, including rotating while paused; original rotation settings restored (not a phone test).')
     else:
         print('::notice::Disposable emulator rendered under both landscape rotation settings; original rotation settings restored (not a phone test).')
 
@@ -792,17 +794,13 @@ def exercise_emulator_rotation_touch(
         emu, output, f'rotation-{degrees}-resumed', before)
 
 
-def exercise_emulator_rotation_lifecycle(
-        emu: Emulator, output: Path, degrees: int,
-        before: dict) -> dict:
-    # Verify Android background/foreground at each requested orientation. The
-    # game intentionally auto-pauses on focus loss and stays paused on return;
-    # this check does not assume it silently resumes gameplay.
+def background_and_foreground_emulator_game(emu: Emulator) -> None:
+    # Verify the same Android process survives HOME and a launcher return.
     emu.require_emulator()
     emu.require_running()
     original_pid = emu.run('shell', 'pidof', PACKAGE)
     if not original_pid:
-        raise RuntimeError('game process missing before rotation lifecycle check')
+        raise RuntimeError('game process missing before lifecycle check')
     emu.run('shell', 'input', 'keyevent', 'KEYCODE_HOME')
     time.sleep(2)
     if emu.run('shell', 'pidof', PACKAGE) != original_pid:
@@ -817,11 +815,31 @@ def exercise_emulator_rotation_lifecycle(
     time.sleep(3)
     emu.require_running()
     if emu.run('shell', 'pidof', PACKAGE) != original_pid:
-        raise RuntimeError('rotation lifecycle check restarted the game process')
+        raise RuntimeError('lifecycle check restarted the game process')
+
+
+def exercise_emulator_rotation_lifecycle(
+        emu: Emulator, output: Path, degrees: int,
+        before: dict) -> dict:
+    # Verify Android background/foreground at each requested orientation. The
+    # game intentionally auto-pauses on focus loss and stays paused on return;
+    # this check does not assume it silently resumes gameplay.
+    background_and_foreground_emulator_game(emu)
     paused = emu.screenshot(output / f'rotation-{degrees}-background-paused.png')
     require_paused_view(before, paused)
     return resume_emulator_game(
         emu, output, f'rotation-{degrees}-foreground-resumed', before)
+
+
+def exercise_emulator_paused_lifecycle(
+        emu: Emulator, output: Path, degrees: int,
+        paused_before: dict) -> dict:
+    # Backgrounding an already-paused game must not resume it on return.
+    background_and_foreground_emulator_game(emu)
+    paused = emu.screenshot(
+        output / f'rotation-paused-{degrees}-background.png')
+    require_paused_view(paused_before, paused)
+    return paused
 
 
 CUTOUT_OVERLAY_PREFIX = 'com.android.internal.display.cutout.emulation.'
