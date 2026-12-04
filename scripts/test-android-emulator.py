@@ -642,8 +642,10 @@ def exercise_emulator_landscape_rotation(
                 raise RuntimeError(f'game did not render a nonuniform landscape scene at requested rotation {degrees}')
             emu.require_running()
             if touch_check:
-                paused_baseline = exercise_emulator_rotation_touch(
+                touch_baseline = exercise_emulator_rotation_touch(
                     emu, output, degrees, report)
+                paused_baseline = exercise_emulator_rotation_lifecycle(
+                    emu, output, degrees, touch_baseline)
         if touch_check:
             # Repeat both orientations while paused. The paused UI must stay
             # visible and the game must not silently resume.
@@ -683,7 +685,7 @@ def exercise_emulator_landscape_rotation(
         raise RuntimeError('game did not render after restoring emulator orientation settings')
     emu.require_running()
     if touch_check:
-        print('::notice::Disposable emulator rendered and completed pause/resume touch checks at both landscape rotations, including rotating while paused; original rotation settings restored (not a phone test).')
+        print('::notice::Disposable emulator rendered and completed pause/resume touch plus HOME/foreground lifecycle checks at both landscape rotations, including rotating while paused; original rotation settings restored (not a phone test).')
     else:
         print('::notice::Disposable emulator rendered under both landscape rotation settings; original rotation settings restored (not a phone test).')
 
@@ -788,6 +790,38 @@ def exercise_emulator_rotation_touch(
         emu, output, f'rotation-{degrees}-paused', before)
     return resume_emulator_game(
         emu, output, f'rotation-{degrees}-resumed', before)
+
+
+def exercise_emulator_rotation_lifecycle(
+        emu: Emulator, output: Path, degrees: int,
+        before: dict) -> dict:
+    # Verify Android background/foreground at each requested orientation. The
+    # game intentionally auto-pauses on focus loss and stays paused on return;
+    # this check does not assume it silently resumes gameplay.
+    emu.require_emulator()
+    emu.require_running()
+    original_pid = emu.run('shell', 'pidof', PACKAGE)
+    if not original_pid:
+        raise RuntimeError('game process missing before rotation lifecycle check')
+    emu.run('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+    time.sleep(2)
+    if emu.run('shell', 'pidof', PACKAGE) != original_pid:
+        raise RuntimeError('game process did not survive emulator backgrounding')
+    foreground = emu.run(
+        'shell', 'am', 'start', '-W',
+        '-a', 'android.intent.action.MAIN',
+        '-c', 'android.intent.category.LAUNCHER',
+        '-p', PACKAGE, timeout=120)
+    if 'Error' in foreground or 'Status: ok' not in foreground:
+        raise RuntimeError('game foreground return did not report success')
+    time.sleep(3)
+    emu.require_running()
+    if emu.run('shell', 'pidof', PACKAGE) != original_pid:
+        raise RuntimeError('rotation lifecycle check restarted the game process')
+    paused = emu.screenshot(output / f'rotation-{degrees}-background-paused.png')
+    require_paused_view(before, paused)
+    return resume_emulator_game(
+        emu, output, f'rotation-{degrees}-foreground-resumed', before)
 
 
 CUTOUT_OVERLAY_PREFIX = 'com.android.internal.display.cutout.emulation.'

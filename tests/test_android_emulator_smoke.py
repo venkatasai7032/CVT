@@ -229,6 +229,8 @@ class EmulatorRotationTests(unittest.TestCase):
             self.accel, self.user = '1', '0'
             self.bad_screenshot, self.ignore_restore = bad_screenshot, ignore_restore
             self.paused = False
+            self.backgrounded = False
+            self.pid = '101'
         def require_emulator(self):
             self.guards += 1
             self.calls.append(('guard',))
@@ -247,8 +249,15 @@ class EmulatorRotationTests(unittest.TestCase):
                 return ''
             if args[:3] == ('shell', 'input', 'touchscreen'):
                 self.paused = True
+            elif args[:4] == ('shell', 'input', 'keyevent', 'KEYCODE_HOME'):
+                self.backgrounded, self.paused = True, True
             elif args[:3] == ('shell', 'input', 'keyevent'):
                 self.paused = False
+            elif args[:3] == ('shell', 'am', 'start'):
+                self.backgrounded = False
+                return 'Status: ok'
+            elif args == ('shell', 'pidof', smoke.PACKAGE):
+                return self.pid
             return ''
         def screenshot(self, path):
             self.calls.append(('screenshot', str(path)))
@@ -281,11 +290,18 @@ class EmulatorRotationTests(unittest.TestCase):
         taps = [call for call in fake.calls
                 if call[:3] == ('shell', 'input', 'touchscreen')]
         backs = [call for call in fake.calls
-                 if call[:3] == ('shell', 'input', 'keyevent')]
+                 if call[:4] == ('shell', 'input', 'keyevent', 'KEYCODE_BACK')]
         self.assertEqual(len(taps), 3)
-        self.assertEqual(len(backs), 3)
+        self.assertEqual(len(backs), 5)
+        homes = [call for call in fake.calls
+                 if call[:4] == ('shell', 'input', 'keyevent', 'KEYCODE_HOME')]
+        self.assertEqual(len(homes), 2)
         screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
-        for name in ('landscape-rotation-paused-90.png',
+        for name in ('rotation-90-background-paused.png',
+                     'rotation-90-foreground-resumed.png',
+                     'rotation-270-background-paused.png',
+                     'rotation-270-foreground-resumed.png',
+                     'landscape-rotation-paused-90.png',
                      'landscape-rotation-paused-270.png',
                      'landscape-restored-resumed.png'):
             self.assertTrue(any(name in path for path in screenshots), name)
@@ -893,6 +909,84 @@ class RotationTouchTests(unittest.TestCase):
                 smoke.exercise_emulator_rotation_touch(
                     fake, Path('/tmp/unused'), 270,
                     {'width': 1280, 'height': 720, 'colors': 20, 'mean': 0.5})
+
+
+class RotationLifecycleTests(unittest.TestCase):
+    class Fake:
+        def __init__(self, *, restarts=False, pauses=True, fail_guard=False):
+            self.restarts, self.pauses, self.fail_guard = restarts, pauses, fail_guard
+            self.paused = False
+            self.pid = '101'
+            self.calls = []
+
+        def require_emulator(self):
+            self.calls.append(('guard',))
+            if self.fail_guard:
+                raise RuntimeError('not emulator')
+
+        def require_running(self):
+            self.calls.append(('focused',))
+
+        def run(self, *args, **kwargs):
+            self.calls.append(args)
+            if args[:4] == ('shell', 'input', 'keyevent', 'KEYCODE_HOME'):
+                if self.pauses:
+                    self.paused = True
+            elif args[:3] == ('shell', 'input', 'keyevent'):
+                self.paused = False
+            elif args[:3] == ('shell', 'am', 'start'):
+                if self.restarts:
+                    self.pid = '202'
+                return 'Status: ok'
+            elif args == ('shell', 'pidof', smoke.PACKAGE):
+                return self.pid
+            return ''
+
+        def screenshot(self, path):
+            self.calls.append(('screenshot', str(path)))
+            return {'width': 1280, 'height': 720, 'colors': 20,
+                    'mean': 0.2 if self.paused else 0.5}
+
+    def test_background_return_preserves_process_and_restores_game(self):
+        fake = self.Fake()
+        before = {'width': 1280, 'height': 720, 'colors': 20, 'mean': 0.5}
+        with patch.object(smoke.time, 'sleep'):
+            result = smoke.exercise_emulator_rotation_lifecycle(
+                fake, Path('/tmp/unused'), 90, before)
+        self.assertEqual(result['mean'], 0.5)
+        self.assertIn(
+            ('shell', 'input', 'keyevent', 'KEYCODE_HOME'), fake.calls)
+        self.assertTrue(any(
+            call[:3] == ('shell', 'am', 'start') for call in fake.calls))
+        self.assertIn(
+            ('shell', 'input', 'keyevent', 'KEYCODE_BACK'), fake.calls)
+        screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
+        self.assertTrue(any(
+            'rotation-90-background-paused.png' in path for path in screenshots))
+        self.assertTrue(any(
+            'rotation-90-foreground-resumed.png' in path for path in screenshots))
+
+    def test_background_return_requires_same_process(self):
+        fake = self.Fake(restarts=True)
+        with patch.object(smoke.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'restarted'):
+                smoke.exercise_emulator_rotation_lifecycle(
+                    fake, Path('/tmp/unused'), 270,
+                    {'width': 1280, 'height': 720, 'colors': 20, 'mean': 0.5})
+
+    def test_background_return_requires_auto_pause_and_emulator(self):
+        fake = self.Fake(pauses=False)
+        with patch.object(smoke.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'darker overlay'):
+                smoke.exercise_emulator_rotation_lifecycle(
+                    fake, Path('/tmp/unused'), 90,
+                    {'width': 1280, 'height': 720, 'colors': 20, 'mean': 0.5})
+        fake = self.Fake(fail_guard=True)
+        with self.assertRaisesRegex(RuntimeError, 'not emulator'):
+            smoke.exercise_emulator_rotation_lifecycle(
+                fake, Path('/tmp/unused'), 90,
+                {'width': 1280, 'height': 720, 'colors': 20, 'mean': 0.5})
+        self.assertFalse(any(call[0] == 'shell' for call in fake.calls))
 
 
 class SafeAreaMarkerTests(unittest.TestCase):
