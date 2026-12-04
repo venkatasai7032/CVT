@@ -703,17 +703,30 @@ def require_valid_safe_area(
 
 
 def report_emulator_cutout_state(emu: Emulator, label: str) -> None:
-    # Only the bounded DisplayCutout token is published; the rest of the
-    # display dump may contain unrelated device state.
+    # Only bounded cutout-related lines are published; the rest of the display
+    # dump may contain unrelated device state.
     try:
         emu.require_emulator()
-        raw = emu.run('shell', 'dumpsys', 'display', timeout=30)
-        tokens = sorted(set(re.findall(r'DisplayCutout\{[^{}]{0,240}\}', raw)))
-        safe = ' | '.join(
-            ''.join(c for c in token if 32 <= ord(c) < 127) for token in tokens[:4])
-        print(f'::notice::Emulator {label} cutout state: {safe or "no DisplayCutout token"}')
+        lines = []
+        for service in ('display', 'window'):
+            raw = emu.run('shell', 'dumpsys', service, timeout=30)
+            for line in raw.splitlines():
+                if 'cutout' in line.lower():
+                    safe = ''.join(c for c in line.strip() if 32 <= ord(c) < 127)
+                    if safe and safe not in lines:
+                        lines.append(safe[:280])
+        print(f'::notice::Emulator {label} cutout state: {" | ".join(lines[:8]) or "no cutout lines"}')
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         print(f'::warning::Emulator {label} cutout state unavailable')
+
+
+def restart_emulator_system_ui(emu: Emulator) -> None:
+    # AOSP's emulator profile tooling restarts SystemUI after runtime overlay
+    # changes. Do this only on the fixed disposable QEMU target.
+    emu.require_emulator()
+    emu.run('shell', 'am', 'crash', 'com.android.systemui')
+    emu.require_emulator()
+    time.sleep(5)
 
 
 CUTOUT_OVERLAY_PREFIX = 'com.android.internal.display.cutout.emulation.'
@@ -796,6 +809,8 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
         if not read_emulator_cutout_overlays(emu).get(target, False):
             raise RuntimeError('emulator did not enable the simulated display cutout')
         report_emulator_cutout_state(emu, 'after overlay enable')
+        restart_emulator_system_ui(emu)
+        report_emulator_cutout_state(emu, 'after SystemUI restart')
         relaunch_emulator_game(emu)
         cutout_area, _ = wait_for_safe_area_marker(emu, pre_cutout_count)
         print(f'::notice::Safe area baseline={baseline_area}, simulated-cutout={cutout_area}')
@@ -814,6 +829,8 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
     finally:
         if mutation_attempted:
             restore_emulator_cutout_overlays(emu, original, target)
+    if mutation_attempted:
+        restart_emulator_system_ui(emu)
     relaunch_emulator_game(emu)
     restored_area, _ = wait_for_safe_area_marker(emu, pre_restore_count)
     restored = emu.screenshot(output / '16-cutout-restored.png')
