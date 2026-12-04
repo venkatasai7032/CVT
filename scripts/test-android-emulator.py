@@ -702,6 +702,20 @@ def require_valid_safe_area(
         raise RuntimeError(f'{label} safe area was outside the rendered landscape viewport')
 
 
+def report_emulator_cutout_state(emu: Emulator, label: str) -> None:
+    # Only the bounded DisplayCutout token is published; the rest of the
+    # display dump may contain unrelated device state.
+    try:
+        emu.require_emulator()
+        raw = emu.run('shell', 'dumpsys', 'display', timeout=30)
+        tokens = sorted(set(re.findall(r'DisplayCutout\{[^{}]{0,240}\}', raw)))
+        safe = ' | '.join(
+            ''.join(c for c in token if 32 <= ord(c) < 127) for token in tokens[:4])
+        print(f'::notice::Emulator {label} cutout state: {safe or "no DisplayCutout token"}')
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        print(f'::warning::Emulator {label} cutout state unavailable')
+
+
 CUTOUT_OVERLAY_PREFIX = 'com.android.internal.display.cutout.emulation.'
 CUTOUT_OVERLAY_PATTERN = re.compile(
     r'^\[([ xX])\]\s+(' + re.escape(CUTOUT_OVERLAY_PREFIX) + r'[a-z0-9_]+)$')
@@ -781,8 +795,10 @@ def exercise_emulator_cutout_insets(emu: Emulator, output: Path) -> bool:
         emu.require_emulator()
         if not read_emulator_cutout_overlays(emu).get(target, False):
             raise RuntimeError('emulator did not enable the simulated display cutout')
+        report_emulator_cutout_state(emu, 'after overlay enable')
         relaunch_emulator_game(emu)
         cutout_area, _ = wait_for_safe_area_marker(emu, pre_cutout_count)
+        print(f'::notice::Safe area baseline={baseline_area}, simulated-cutout={cutout_area}')
         report = emu.screenshot(output / '13-cutout.png')
         if report['width'] <= report['height'] or report['colors'] < 8:
             raise RuntimeError('game did not render a nonuniform landscape scene under simulated cutout')
