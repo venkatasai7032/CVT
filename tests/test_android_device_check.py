@@ -24,7 +24,17 @@ if args == ['devices']:
     print('List of devices attached')
     print(os.environ.get('TEST_DEVICES', '').replace(',', '\\n'))
 elif args[:1] == ['-s'] and args[2:4] == ['shell', 'getprop']:
-    print({'ro.product.manufacturer': 'TestMaker', 'ro.product.model': 'TestPhone', 'ro.build.version.release': '14'}[args[4]])
+    props = {'ro.product.manufacturer': 'TestMaker', 'ro.product.model': 'TestPhone', 'ro.build.version.release': '14',
+             'ro.build.version.sdk': '34', 'ro.product.cpu.abi': 'arm64-v8a',
+             'ro.kernel.qemu': os.environ.get('TEST_QEMU', '0')}
+    print(props.get(args[4], ''))
+elif args[:1] == ['-s'] and args[2:4] == ['shell', 'wm']:
+    if args[4:] == ['size']:
+        print(os.environ.get('TEST_WM_SIZE', 'Physical size: 1080x2400'))
+    elif args[4:] == ['density']:
+        print(os.environ.get('TEST_WM_DENSITY', 'Physical density: 440'))
+    else:
+        sys.exit(1)
 elif args[:1] == ['-s'] and args[2:6] == ['shell', 'pm', 'list', 'packages']:
     if os.environ.get('TEST_INSTALLED') == '1':
         print('package:org.vicepatrol.mobile')
@@ -89,6 +99,26 @@ else:
         code, report, output = self.check()
         self.assertEqual(code, 0)
         self.assertNotIn("private-b", output)
+
+    def test_identity_metadata_and_emulator_rejection(self):
+        self.env.update(TEST_DEVICES="private-device device", TEST_INSTALLED="1")
+        code, report, output = self.check()
+        self.assertEqual(code, 0)
+        self.assertEqual(report["sdk"], "34")
+        self.assertEqual(report["abi"], "arm64-v8a")
+        self.assertEqual(report["screen_physical_size"], "1080x2400")
+        self.assertEqual(report["screen_physical_density"], "440")
+        self.assertNotIn("private-device", output)
+        self.env["TEST_WM_SIZE"] = "Physical size: 1080x2400\nOverride size: 999999x1\nIgnore: evil"
+        _, report, _ = self.check()
+        self.assertEqual(report["screen_physical_size"], "1080x2400")
+        self.assertNotIn("screen_override_size", report)
+        self.env["TEST_QEMU"] = "1"
+        code, report, _ = self.check()
+        self.assertEqual(code, 1)
+        self.assertTrue(report["virtual_device"])
+        self.assertFalse(report["ready"])
+        self.assertIn("emulator", report["status"])
 
     def test_sdk_discovery_and_substring_package_does_not_match(self):
         sdk_bin = self.root / "sdk" / "platform-tools"

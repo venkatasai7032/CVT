@@ -21,6 +21,25 @@ APK_TIMEOUT_SECONDS = 120
 # The common internal-storage layout; reject unexpected paths rather than
 # interpolating unchecked device output into Android's remote shell.
 INTERNAL_BASE_APK = re.compile(r"^/data/app/(?:[A-Za-z0-9_~.=+-]+/)+base\.apk$")
+SDK_PATTERN = re.compile(r"[0-9]{1,3}")
+ABI_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,32}")
+WM_SIZE_PATTERN = re.compile(r"(Physical|Override) size: ([1-9][0-9]{0,4})x([1-9][0-9]{0,4})")
+WM_DENSITY_PATTERN = re.compile(r"(Physical|Override) density: ([1-9][0-9]{0,4})")
+
+
+def parse_wm_geometry(output: str) -> dict[str, str]:
+    # `wm size` and `wm density` are read-only, but their output is still
+    # bounded and parsed strictly before it is included in a report.
+    geometry = {}
+    for line in output.splitlines():
+        size = WM_SIZE_PATTERN.fullmatch(line.strip())
+        if size:
+            geometry[size.group(1).lower() + "_size"] = f"{size.group(2)}x{size.group(3)}"
+            continue
+        density = WM_DENSITY_PATTERN.fullmatch(line.strip())
+        if density:
+            geometry[density.group(1).lower() + "_density"] = density.group(2)
+    return geometry
 
 
 def local_apk_digest(path: str) -> str:
@@ -138,6 +157,25 @@ def inspect(env: dict[str, str], compare_apk: str | None = None) -> dict:
             report["status"] = "Device properties could not be read; check the ADB connection."
             return report
         report[key] = value[:120]
+    # Optional identity fields support the physical test record. Missing or
+    # malformed values stay absent rather than failing an otherwise usable
+    # read-only check. Never include the device serial in the report.
+    for key, prop, pattern in (
+            ("sdk", "ro.build.version.sdk", SDK_PATTERN),
+            ("abi", "ro.product.cpu.abi", ABI_PATTERN)):
+        code, value = run([adb, "-s", serial, "shell", "getprop", prop])
+        if code == 0 and pattern.fullmatch(value):
+            report[key] = value
+    code, qemu = run([adb, "-s", serial, "shell", "getprop", "ro.kernel.qemu"])
+    if code == 0 and qemu == "1":
+        report["virtual_device"] = True
+        report["status"] = "A QEMU emulator was detected; a physical Android phone is required for Phase 1 evidence."
+        return report
+    for command in (("wm", "size"), ("wm", "density")):
+        code, output = run([adb, "-s", serial, "shell", *command])
+        if code == 0:
+            for key, value in parse_wm_geometry(output).items():
+                report[f"screen_{key}"] = value
     code, packages = run([adb, "-s", serial, "shell", "pm", "list", "packages", PACKAGE])
     if code:
         report["status"] = "Unable to query the installed package; check the ADB connection."
@@ -195,7 +233,9 @@ def main() -> int:
         print(report["status"])
         if "device_count" in report:
             print(f"Devices: {report['device_count']}; authorized: {report['authorized_count']}")
-        for key in ("manufacturer", "model", "android_version"):
+        for key in ("manufacturer", "model", "android_version", "sdk", "abi",
+                    "screen_physical_size", "screen_override_size",
+                    "screen_physical_density", "screen_override_density"):
             if key in report:
                 print(f"{key}: {report[key]}")
         print(report["note"])
