@@ -42,6 +42,54 @@ def parse_wm_geometry(output: str) -> dict[str, str]:
     return geometry
 
 
+def source_commit() -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(Path(__file__).resolve().parents[1]), "rev-parse", "HEAD"],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=10, check=False)
+        value = result.stdout.strip()
+        if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", value):
+            return value
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return "UNKNOWN"
+
+
+def markdown_value(value: object) -> str:
+    text = "".join(c for c in str(value) if 32 <= ord(c) < 127)
+    return text.replace("|", "\\|")[:160] or "NOT RUN"
+
+
+def render_identity_markdown(report: dict, commit: str) -> str:
+    # This is an identity aid only. It deliberately does not fill any
+    # functional, visual, thermal or frame-pacing result.
+    def field(key: str) -> str:
+        return markdown_value(report[key]) if key in report else "NOT RUN"
+
+    lines = [
+        "# Phase 1 physical-device identity (generated)",
+        "",
+        "**Identity only: all functional and sustained-session checks remain NOT RUN.**",
+        "",
+        f"- Source commit: {markdown_value(commit)}",
+        f"- CI run: NOT RUN",
+        f"- APK SHA-256: {field('apk_sha256')}",
+        f"- Installed base APK matches: {field('apk_match') if 'apk_match' in report else 'NOT RUN'}",
+        f"- Phone manufacturer / model: {field('manufacturer')} / {field('model')}",
+        f"- Android version / SDK / ABI: {field('android_version')} / {field('sdk')} / {field('abi')}",
+        f"- Screen physical size / density: {field('screen_physical_size')} / {field('screen_physical_density')}",
+        f"- Screen override size / density: {field('screen_override_size')} / {field('screen_override_density')}",
+        f"- ADB readiness: {field('status')}",
+        "- Cutout, navigation mode, GPU and refresh rate: NOT RUN (record manually)",
+        "- Tester / date / room conditions / power mode: NOT RUN",
+        "",
+        "Use this with `docs/PHASE1_DEVICE_TEST.md`; it is not physical test evidence by itself.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def local_apk_digest(path: str) -> str:
     digest = hashlib.sha256()
     size = 0
@@ -188,6 +236,7 @@ def inspect(env: dict[str, str], compare_apk: str | None = None) -> dict:
         report["apk_match"] = None
         try:
             expected = local_apk_digest(compare_apk)
+            report["apk_sha256"] = expected
         except (OSError, ValueError):
             report["status"] = "Local APK could not be read or is empty/too large."
             return report
@@ -221,12 +270,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="output a machine-readable report")
     parser.add_argument("--compare-apk", metavar="PATH", help="read and compare installed base APK bytes with a local APK (opt-in)")
+    parser.add_argument("--markdown", metavar="PATH", help="write a local identity-only markdown report (functional results stay NOT RUN)")
+    parser.add_argument("--force", action="store_true", help="allow --markdown to replace an existing file")
     args = parser.parse_args()
     report = inspect(dict(os.environ), args.compare_apk)
     if args.compare_apk is not None:
         report["note"] = (
             "Read-only byte comparison only; no APK is installed or launched. ADB may start its local server. "
             "A match does not verify signatures, build provenance, controls, graphics or performance.")
+    if args.markdown:
+        output = Path(args.markdown)
+        if output.exists() and not args.force:
+            print("Refusing to overwrite an existing report; use --force to replace it.", file=sys.stderr)
+            return 2
+        try:
+            output.write_text(render_identity_markdown(report, source_commit()), encoding="utf-8")
+        except OSError:
+            print("Unable to write the local markdown report.", file=sys.stderr)
+            return 2
     if args.json:
         print(json.dumps(report, indent=2))
     else:

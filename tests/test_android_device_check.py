@@ -12,6 +12,11 @@ import unittest
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check-android-device.py"
 
 
+def module_digest(path):
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 class DeviceCheck(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -99,6 +104,56 @@ else:
         code, report, output = self.check()
         self.assertEqual(code, 0)
         self.assertNotIn("private-b", output)
+
+    def test_identity_markdown_is_bounded_and_explicitly_not_run(self):
+        spec = importlib.util.spec_from_file_location("device_check", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        report = {
+            "manufacturer": "Test|Maker",
+            "model": "Phone",
+            "status": "Ready for manual testing",
+            "apk_sha256": "a" * 64,
+            "apk_match": True,
+            "screen_physical_size": "1080x2400",
+        }
+        text = module.render_identity_markdown(report, "b" * 40)
+        self.assertIn("Source commit: " + "b" * 40, text)
+        self.assertIn("APK SHA-256: " + "a" * 64, text)
+        self.assertIn(r"Test\|Maker", text)
+        self.assertIn("physical size / density: 1080x2400 / NOT RUN", text)
+        self.assertIn("functional and sustained-session checks remain NOT RUN", text)
+        self.assertNotIn("private-serial", text)
+
+    def test_markdown_output_requires_force_to_replace(self):
+        self.env.update(
+            TEST_DEVICES="private-device device",
+            TEST_INSTALLED="1",
+            TEST_APK_CONTENT="fixture bytes",
+            TEST_MARKER=str(self.root / "read"),
+        )
+        apk = self.root / "build.apk"
+        apk.write_bytes(b"fixture bytes")
+        output = self.root / "identity.md"
+        code, report, _ = self.check(
+            "--compare-apk", str(apk), "--markdown", str(output))
+        self.assertEqual(code, 0)
+        self.assertTrue(report["apk_match"])
+        self.assertEqual(report["apk_sha256"], module_digest(apk))
+        text = output.read_text()
+        self.assertIn("Phase 1 physical-device identity", text)
+        self.assertIn("functional and sustained-session checks remain NOT RUN", text)
+        self.assertNotIn("private-device", text)
+        args = [sys.executable, str(SCRIPT), "--compare-apk", str(apk),
+                "--markdown", str(output)]
+        result = subprocess.run(args, env=self.env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, timeout=20)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Refusing to overwrite", result.stderr)
+        result = subprocess.run(args + ["--force"], env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, timeout=20)
+        self.assertEqual(result.returncode, 0)
 
     def test_identity_metadata_and_emulator_rejection(self):
         self.env.update(TEST_DEVICES="private-device device", TEST_INSTALLED="1")
