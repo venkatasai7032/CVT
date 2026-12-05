@@ -301,11 +301,17 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
         crash = diagnostic_log('crash log', 'logcat', '-b', 'crash', '-d', '-v', 'brief', '-t', '1000', timeout=40)
         engine_lines = engine.splitlines()
         crash_lines = crash.splitlines()
+        engine_errors = godot_error_lines(engine)
+        # The artifact can be unavailable when its storage host is blocked.
+        # Surface a few bounded, sanitized error lines as annotations too.
+        for line in engine_errors[:3]:
+            safe = ''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')[:280]
+            print(f'::error::Emulator-only Godot runtime error: {safe}')
         groups = {
             # Put the actual error gate first so annotation limits cannot hide
             # it behind less relevant diagnostics. The report is also written
             # to the uploaded emulator evidence directory.
-            'Godot errors': godot_error_lines(engine)[-15:],
+            'Godot errors': engine_errors[-15:],
             'Godot first': engine_lines[:15],
             'Godot last': engine_lines[-15:],
             # Tombstones can have hundreds of frames; the beginning contains

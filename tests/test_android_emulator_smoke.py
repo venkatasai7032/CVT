@@ -1327,3 +1327,33 @@ class FailureDiagnosticsTests(unittest.TestCase):
             report = (Path(tmp) / 'failure-diagnostics.txt').read_text()
         self.assertIn('Godot errors: E/godot: ERROR: synthetic failure', report)
         self.assertIn('Emulator-only Godot errors:', output.getvalue())
+        self.assertIn('::error::Emulator-only Godot runtime error: E/godot: ERROR: synthetic failure',
+                      output.getvalue())
+
+    def test_failure_error_annotations_are_bounded_and_sanitized(self):
+        class Fake:
+            def require_emulator(self):
+                pass
+
+            def run(self, *args, **kwargs):
+                if args[0] == 'logcat' and '-s' in args:
+                    return '\n'.join(
+                        f'E/godot: ERROR: synthetic {index} % \u0001' for index in range(6))
+                if args[0] == 'logcat':
+                    return ''
+                return ''
+
+        with tempfile.TemporaryDirectory() as tmp:
+            screenshot = Path(tmp) / 'last.png'
+            screenshot.write_bytes(png())
+            with patch.object(smoke, 'Emulator', return_value=Fake()), \
+                    redirect_stdout(io.StringIO()) as output:
+                smoke.failure_diagnostics('adb', screenshot)
+        text = output.getvalue()
+        error_lines = [line for line in text.splitlines()
+                       if line.startswith('::error::Emulator-only Godot runtime error:')]
+        self.assertEqual(len(error_lines), 3)
+        self.assertIn('synthetic 0 %25', error_lines[0])
+        self.assertIn('synthetic 2', error_lines[2])
+        self.assertNotIn('synthetic 3', '\n'.join(error_lines))
+        self.assertNotIn('\u0001', text)
