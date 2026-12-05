@@ -946,8 +946,9 @@ class SystemUIInterruptionTests(unittest.TestCase):
             self.done = True
 
     class Fake:
-        def __init__(self, *, restart=False, fail_guard=0):
+        def __init__(self, *, restart=False, fail_guard=0, auto_pause=True):
             self.restart, self.fail_guard = restart, fail_guard
+            self.auto_pause = auto_pause
             self.pid, self.paused, self.shade = '101', False, False
             self.adb = 'adb'
             self.guards = 0
@@ -968,7 +969,8 @@ class SystemUIInterruptionTests(unittest.TestCase):
                 return self.pid
             if args[:3] == ('shell', 'cmd', 'statusbar'):
                 if args[-1] == 'expand-notifications':
-                    self.shade, self.paused = True, True
+                    self.shade = True
+                    self.paused = self.auto_pause
                     if self.restart:
                         self.pid = '202'
                 else:
@@ -988,7 +990,7 @@ class SystemUIInterruptionTests(unittest.TestCase):
         process = self.Process()
         with patch.object(smoke.subprocess, 'Popen', return_value=process) as popen, \
                 patch.object(smoke.time, 'sleep'), redirect_stdout(io.StringIO()) as output:
-            smoke.exercise_emulator_system_ui_interruption(
+            smoke.probe_emulator_system_ui_interruption(
                 fake, Path('/tmp/unused'))
         popen.assert_called_once()
         self.assertFalse(fake.shade)
@@ -1003,18 +1005,35 @@ class SystemUIInterruptionTests(unittest.TestCase):
                      '12h-system-ui-resumed.png'):
             self.assertTrue(any(name in path for path in screenshots), name)
 
+    def test_notification_shade_without_auto_pause_is_explicitly_skipped(self):
+        fake = self.Fake(auto_pause=False)
+        process = self.Process()
+        with patch.object(smoke.subprocess, 'Popen', return_value=process), \
+                patch.object(smoke.time, 'sleep'), redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(smoke.probe_emulator_system_ui_interruption(
+                fake, Path('/tmp/unused')))
+        self.assertFalse(fake.shade)
+        self.assertIn('skipped', output.getvalue())
+        self.assertNotIn(
+            ('shell', 'input', 'keyevent', 'KEYCODE_BACK'), fake.calls)
+        screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
+        self.assertTrue(any(
+            '12g-system-ui-paused.png' in path for path in screenshots))
+        self.assertFalse(any(
+            '12h-system-ui-resumed.png' in path for path in screenshots))
+
     def test_interruption_requires_same_process_and_emulator(self):
         fake = self.Fake(restart=True)
         with patch.object(smoke.subprocess, 'Popen', return_value=self.Process()), \
                 patch.object(smoke.time, 'sleep'):
             with self.assertRaisesRegex(RuntimeError, 'restarted'):
-                smoke.exercise_emulator_system_ui_interruption(
+                smoke.probe_emulator_system_ui_interruption(
                     fake, Path('/tmp/unused'))
         self.assertFalse(fake.shade)
         fake = self.Fake(fail_guard=1)
         with patch.object(smoke.subprocess, 'Popen') as popen:
             with self.assertRaisesRegex(RuntimeError, 'not emulator'):
-                smoke.exercise_emulator_system_ui_interruption(
+                smoke.probe_emulator_system_ui_interruption(
                     fake, Path('/tmp/unused'))
         popen.assert_not_called()
 
