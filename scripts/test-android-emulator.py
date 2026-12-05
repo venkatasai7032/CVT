@@ -121,6 +121,26 @@ def godot_error_lines(log: str) -> list[str]:
     return [line for line in log.splitlines() if re.search(r'SCRIPT ERROR:|Parse Error:|\bERROR:', line)]
 
 
+def godot_error_context(log: str, limit: int = 3) -> list[str]:
+    # Include the source/stack lines immediately following an error so a CI
+    # annotation identifies the engine failure, not only its generic first line.
+    lines = log.splitlines()
+    contexts = []
+    for index, line in enumerate(lines):
+        if not re.search(r'SCRIPT ERROR:|Parse Error:|\bERROR:', line):
+            continue
+        context = [line]
+        for following in lines[index + 1:index + 4]:
+            if re.search(r'\bat:|<C\+\+ Source>|<Stack Trace>', following):
+                context.append(following)
+            else:
+                break
+        contexts.append(' | '.join(context))
+        if len(contexts) >= limit:
+            break
+    return contexts
+
+
 class Emulator:
     def __init__(self, adb: str):
         self.adb = adb
@@ -302,16 +322,18 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
         engine_lines = engine.splitlines()
         crash_lines = crash.splitlines()
         engine_errors = godot_error_lines(engine)
+        error_context = godot_error_context(engine)
         # The artifact can be unavailable when its storage host is blocked.
         # Surface a few bounded, sanitized error lines as annotations too.
-        for line in engine_errors[:3]:
-            safe = ''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')[:280]
+        for context in error_context:
+            safe = ''.join(c for c in context if 32 <= ord(c) < 127).replace('%', '%25')[:600]
             print(f'::error::Emulator-only Godot runtime error: {safe}')
         groups = {
             # Put the actual error gate first so annotation limits cannot hide
             # it behind less relevant diagnostics. The report is also written
             # to the uploaded emulator evidence directory.
             'Godot errors': engine_errors[-15:],
+            'Godot error context': error_context,
             'Godot first': engine_lines[:15],
             'Godot last': engine_lines[-15:],
             # Tombstones can have hundreds of frames; the beginning contains

@@ -1357,3 +1357,17 @@ class FailureDiagnosticsTests(unittest.TestCase):
         self.assertIn('synthetic 2', error_lines[2])
         self.assertNotIn('synthetic 3', '\n'.join(error_lines))
         self.assertNotIn('\u0001', text)
+
+    def test_error_context_includes_source_lines(self):
+        log = (
+            'I/godot: starting\n'
+            'E/godot: ERROR: Parameter "t" is null.\n'
+            'E/godot:    at: texture_free (drivers/gles3/storage/texture_storage.cpp:762)\n'
+            'E/godot: unrelated next line\n'
+            'E/godot: ERROR: another failure\n'
+        )
+        contexts = smoke.godot_error_context(log)
+        self.assertEqual(len(contexts), 2)
+        self.assertIn('texture_free', contexts[0])
+        self.assertNotIn('unrelated next line', contexts[0])
+        self.assertEqual(contexts[1], 'E/godot: ERROR: another failure')
