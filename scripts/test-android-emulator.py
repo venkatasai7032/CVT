@@ -376,8 +376,12 @@ def marker_count(emu: Emulator, marker: str) -> int:
 
 
 def require_paused_view(before: dict, paused: dict) -> None:
-    if (before['width'], before['height']) != (paused['width'], paused['height']) or paused['mean'] >= before['mean'] * 0.7:
-        raise RuntimeError('pause did not produce the expected darker overlay')
+    if (before['width'], before['height']) != (paused['width'], paused['height']):
+        raise RuntimeError('pause changed the viewport dimensions')
+    if paused['mean'] >= before['mean'] * 0.7:
+        raise RuntimeError(
+            f'pause did not produce the expected darker overlay '
+            f'(before mean {before["mean"]:.3f}, paused mean {paused["mean"]:.3f})')
 
 
 def require_resumed_view(before: dict, resumed: dict) -> None:
@@ -831,6 +835,11 @@ def exercise_emulator_system_ui_interruption(
     original_pid = emu.run('shell', 'pidof', PACKAGE)
     if not original_pid:
         raise RuntimeError('game process missing before system UI interruption')
+    # Capture the pause baseline before movement can point the camera at a
+    # dark wall, which would make an already-dark scene look like the overlay.
+    before = emu.screenshot(output / '12f-system-ui-before.png')
+    if before['width'] <= before['height'] or before['colors'] < 8:
+        raise RuntimeError('system UI interruption did not start from landscape gameplay')
     swipe = subprocess.Popen(
         [emu.adb, '-s', SERIAL, 'shell', 'input', 'touchscreen', 'swipe',
          '160', '560', '160', '380', '20000'],
@@ -840,9 +849,6 @@ def exercise_emulator_system_ui_interruption(
         time.sleep(2)
         if swipe.poll() is not None:
             raise RuntimeError('movement swipe ended before system UI interruption')
-        before = emu.screenshot(output / '12f-system-ui-before.png')
-        if before['width'] <= before['height'] or before['colors'] < 8:
-            raise RuntimeError('system UI interruption did not start from landscape gameplay')
         emu.require_emulator()
         shade_expanded = True
         emu.run('shell', 'cmd', 'statusbar', 'expand-notifications')
@@ -856,8 +862,13 @@ def exercise_emulator_system_ui_interruption(
             raise RuntimeError('system UI interruption restarted the game process')
         paused = emu.screenshot(output / '12g-system-ui-paused.png')
         require_paused_view(before, paused)
-        resume_emulator_game(
-            emu, output, '12h-system-ui-resumed', before)
+        emu.run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        time.sleep(2)
+        emu.require_running()
+        resumed = emu.screenshot(output / '12h-system-ui-resumed.png')
+        # The camera may have moved while the swipe was active. Verify the
+        # darker pause overlay disappeared, not an exact scene mean.
+        require_paused_view(resumed, paused)
         print('::notice::Disposable emulator returned from notification-shade interruption with the same process, auto-paused game and restored gameplay (not a phone test).')
     finally:
         if shade_expanded:
