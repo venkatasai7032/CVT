@@ -15,6 +15,31 @@ complete based on this document, desktop screenshots, or CI results alone.
 - Date, approximate room conditions and power mode: NOT RUN
 - Tester / test session notes (no serial numbers or private account data): NOT RUN
 
+### Optional identity prefill (no functional test)
+
+With exactly one authorized phone connected, run this from the repository root.
+It uses read-only ADB queries, compares the installed base APK bytes if
+`--compare-apk` is supplied, and writes a new identity-only markdown file:
+
+```sh
+python3 scripts/check-android-device.py \
+  --compare-apk path/to/extracted/vice-patrol-debug.apk \
+  --markdown phase1-identity.md
+```
+
+The generated file records the source commit, APK hash, installed-byte match and
+detected identity metadata. It intentionally leaves the CI run, signature check,
+manual device fields and every functional or sustained-session observation as
+`NOT RUN`; copy the relevant values into this checklist only after checking them.
+The helper refuses to overwrite an existing file unless `--force` is supplied.
+It does not install or launch the APK. ADB may start its local server, and an
+installed-byte match does not establish build provenance or physical usability.
+Set `ANDROID_SERIAL` if multiple authorized devices are attached; QEMU
+emulators are not accepted as a physical phone. Run
+`python3 scripts/check-android-device.py --help` for diagnostics and output
+options; exit status 0 means readiness, 1 means not ready and 2 means bad local
+arguments or an unreadable local APK.
+
 For the current artifact, see the latest entry in `PROJECT_STATUS.md`. Download
 only from the linked GitHub Actions run and check its APK hash if you have a
 trusted hash tool. This is a development build, not a release. Every CI build
