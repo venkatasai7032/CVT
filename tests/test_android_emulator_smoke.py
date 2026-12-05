@@ -927,6 +927,98 @@ class PauseLayoutMarkerTests(unittest.TestCase):
              ((1, 2, 3, 4), (5, 6, 7, 8))])
 
 
+class SystemUIInterruptionTests(unittest.TestCase):
+    class Process:
+        def __init__(self):
+            self.done = False
+
+        def poll(self):
+            return 0 if self.done else None
+
+        def wait(self, timeout=None):
+            self.done = True
+            return 0
+
+        def terminate(self):
+            self.done = True
+
+        def kill(self):
+            self.done = True
+
+    class Fake:
+        def __init__(self, *, restart=False, fail_guard=0):
+            self.restart, self.fail_guard = restart, fail_guard
+            self.pid, self.paused, self.shade = '101', False, False
+            self.adb = 'adb'
+            self.guards = 0
+            self.calls = []
+
+        def require_emulator(self):
+            self.guards += 1
+            self.calls.append(('guard',))
+            if self.guards == self.fail_guard:
+                raise RuntimeError('not emulator')
+
+        def require_running(self):
+            self.calls.append(('focused',))
+
+        def run(self, *args, **kwargs):
+            self.calls.append(args)
+            if args == ('shell', 'pidof', smoke.PACKAGE):
+                return self.pid
+            if args[:3] == ('shell', 'cmd', 'statusbar'):
+                if args[-1] == 'expand-notifications':
+                    self.shade, self.paused = True, True
+                    if self.restart:
+                        self.pid = '202'
+                else:
+                    self.shade = False
+                return ''
+            if args[:4] == ('shell', 'input', 'keyevent', 'KEYCODE_BACK'):
+                self.paused = False
+            return ''
+
+        def screenshot(self, path):
+            self.calls.append(('screenshot', str(path)))
+            return {'width': 1280, 'height': 720, 'colors': 20,
+                    'mean': 0.2 if self.paused else 0.5}
+
+    def test_notification_shade_interrupts_touch_and_restores(self):
+        fake = self.Fake()
+        process = self.Process()
+        with patch.object(smoke.subprocess, 'Popen', return_value=process) as popen, \
+                patch.object(smoke.time, 'sleep'), redirect_stdout(io.StringIO()) as output:
+            smoke.exercise_emulator_system_ui_interruption(
+                fake, Path('/tmp/unused'))
+        popen.assert_called_once()
+        self.assertFalse(fake.shade)
+        self.assertIn('auto-paused', output.getvalue())
+        self.assertIn(
+            ('shell', 'cmd', 'statusbar', 'expand-notifications'), fake.calls)
+        self.assertIn(
+            ('shell', 'cmd', 'statusbar', 'collapse'), fake.calls)
+        screenshots = [call[1] for call in fake.calls if call[0] == 'screenshot']
+        for name in ('12f-system-ui-before.png',
+                     '12g-system-ui-paused.png',
+                     '12h-system-ui-resumed.png'):
+            self.assertTrue(any(name in path for path in screenshots), name)
+
+    def test_interruption_requires_same_process_and_emulator(self):
+        fake = self.Fake(restart=True)
+        with patch.object(smoke.subprocess, 'Popen', return_value=self.Process()), \
+                patch.object(smoke.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'restarted'):
+                smoke.exercise_emulator_system_ui_interruption(
+                    fake, Path('/tmp/unused'))
+        self.assertFalse(fake.shade)
+        fake = self.Fake(fail_guard=1)
+        with patch.object(smoke.subprocess, 'Popen') as popen:
+            with self.assertRaisesRegex(RuntimeError, 'not emulator'):
+                smoke.exercise_emulator_system_ui_interruption(
+                    fake, Path('/tmp/unused'))
+        popen.assert_not_called()
+
+
 class FrameMonitorEmulatorTests(unittest.TestCase):
     class Fake:
         def __init__(self):

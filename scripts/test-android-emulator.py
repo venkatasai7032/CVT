@@ -822,6 +822,58 @@ def tap_layout_center(
             str(round(x + width / 2.0)), str(round(y + height / 2.0)))
 
 
+def exercise_emulator_system_ui_interruption(
+        emu: Emulator, output: Path) -> None:
+    # Approximate a system-UI interruption while a touch is active. This is
+    # not a physical notification, gesture-navigation or phone-lifecycle test.
+    emu.require_emulator()
+    emu.require_running()
+    original_pid = emu.run('shell', 'pidof', PACKAGE)
+    if not original_pid:
+        raise RuntimeError('game process missing before system UI interruption')
+    swipe = subprocess.Popen(
+        [emu.adb, '-s', SERIAL, 'shell', 'input', 'touchscreen', 'swipe',
+         '160', '560', '160', '380', '20000'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    shade_expanded = False
+    try:
+        time.sleep(2)
+        if swipe.poll() is not None:
+            raise RuntimeError('movement swipe ended before system UI interruption')
+        before = emu.screenshot(output / '12f-system-ui-before.png')
+        if before['width'] <= before['height'] or before['colors'] < 8:
+            raise RuntimeError('system UI interruption did not start from landscape gameplay')
+        emu.require_emulator()
+        shade_expanded = True
+        emu.run('shell', 'cmd', 'statusbar', 'expand-notifications')
+        time.sleep(2)
+        emu.run('shell', 'cmd', 'statusbar', 'collapse')
+        shade_expanded = False
+        if swipe.wait(timeout=25) != 0:
+            raise RuntimeError('movement swipe injection failed during system UI interruption')
+        emu.require_running()
+        if emu.run('shell', 'pidof', PACKAGE) != original_pid:
+            raise RuntimeError('system UI interruption restarted the game process')
+        paused = emu.screenshot(output / '12g-system-ui-paused.png')
+        require_paused_view(before, paused)
+        resume_emulator_game(
+            emu, output, '12h-system-ui-resumed', before)
+        print('::notice::Disposable emulator returned from notification-shade interruption with the same process, auto-paused game and restored gameplay (not a phone test).')
+    finally:
+        if shade_expanded:
+            try:
+                emu.run('shell', 'cmd', 'statusbar', 'collapse')
+            except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                print('::warning::Disposable emulator notification shade could not be collapsed')
+        if swipe.poll() is None:
+            swipe.terminate()
+            try:
+                swipe.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                swipe.kill()
+                swipe.wait()
+
+
 def exercise_emulator_frame_monitor(emu: Emulator, output: Path) -> None:
     # Functional debug-UI check only. Emulator frame intervals are not a
     # physical-device frame-pacing measurement.
@@ -1192,6 +1244,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     exercise_emulator_settings_restart(emu, output)
     exercise_emulator_landscape_rotation(emu, output, touch_check=True)
     exercise_emulator_frame_monitor(emu, output)
+    exercise_emulator_system_ui_interruption(emu, output)
     exercise_emulator_cutout_insets(emu, output)
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:
