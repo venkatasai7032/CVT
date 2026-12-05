@@ -84,6 +84,28 @@ session. The counter measures main-thread process intervals and adds overhead;
 it is not GPU/presentation timing. Supplement with platform tools when
 available. The roadmap's 30 FPS is an unconfirmed hypothesis, not a proven gate.
 
+For a sanitized Android-reported snapshot, connect one authorized physical
+phone, leave the game running and moving/looking, then run:
+
+```sh
+python3 scripts/capture-android-frame-pacing.py \
+  --output phase1-frames-1min.json --min-frames 30
+```
+
+Repeat at the observation times with different filenames. The helper refuses
+QEMU, requires at least the requested usable frame count, and reads
+`dumpsys gfxinfo org.vicepatrol.mobile framestats` without resetting counters or
+controlling the app. It writes aggregate frame count, flagged/invalid row counts,
+p50/p90/p95/p99/max milliseconds, device identity and source commit, but no
+serial or raw timestamps. It uses Android's recent `FrameCompleted` minus
+`IntendedVsync` samples and excludes rows with non-zero `Flags`; the window and
+available history are device/OS dependent. To additionally count frames over a
+known refresh budget, pass `--budget-ms 16.67` for a verified 60 Hz mode (or the
+appropriate value for another mode). This is not independent GPU/presentation
+timing and a short snapshot does not replace the sustained manual observations.
+See the [Android framestats documentation](https://developer.android.com/training/testing/performance)
+for the platform format.
+
 | Time | Session FPS / sampled seconds / slow count / max ms | Rolling FPS / p95 / max ms | Battery % / temperature or thermal state / notes |
 | --- | --- | --- | --- |
 | 1 min | NOT RUN | NOT RUN | NOT RUN |
