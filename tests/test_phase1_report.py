@@ -59,6 +59,17 @@ class Phase1Report(unittest.TestCase):
         result = self.module.validate_report(invalid)
         self.assertFalse(result["complete"])
         self.assertEqual(len(result["invalid_results"]), 1)
+        sustained_fail = completed(self.template).replace(
+            "| 1 min | PASS | PASS | PASS |",
+            "| 1 min | FAIL | PASS | PASS |", 1)
+        result = self.module.validate_report(sustained_fail)
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["sustained_incomplete"], ["1 min"])
+        identity_fail = completed(self.template).replace(
+            "- APK SHA-256: OBSERVED", "- APK SHA-256: FAIL", 1)
+        result = self.module.validate_report(identity_fail)
+        self.assertFalse(result["complete"])
+        self.assertIn("APK SHA-256", result["identity_failed"])
 
     def test_missing_or_unresolved_rows_block_completion(self):
         missing = completed(self.template).replace(

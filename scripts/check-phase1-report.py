@@ -64,12 +64,15 @@ def parse_table(lines: list[str], section: str) -> dict[str, list[str]]:
 def validate_report(text: str) -> dict:
     lines = text.splitlines()
     identity_missing = []
+    identity_failed = []
     for line in lines:
         if not line.startswith("- "):
             continue
         label = line[2:].split(":", 1)[0]
         if label in IDENTITY_FIELDS and "NOT RUN" in line:
             identity_missing.append(label)
+        if label in IDENTITY_FIELDS and "FAIL" in line:
+            identity_failed.append(label)
     identity_present = {line[2:].split(":", 1)[0] for line in lines
                         if line.startswith("- ")}
     for label in IDENTITY_FIELDS:
@@ -92,10 +95,10 @@ def validate_report(text: str) -> dict:
         if values is None:
             sustained.append({"time": observed_at, "result": "MISSING"})
             continue
-        unresolved = any("NOT RUN" in value for value in values)
+        unresolved = any("NOT RUN" in value or "FAIL" in value for value in values)
         sustained.append({
             "time": observed_at,
-            "result": "NOT RUN" if unresolved else "RECORDED",
+            "result": "UNRESOLVED" if unresolved else "RECORDED",
         })
 
     notes_missing = []
@@ -104,7 +107,7 @@ def validate_report(text: str) -> dict:
         start = text.find(prefix)
         if start >= 0:
             paragraph = text[start:].split("\n\n", 1)[0]
-            if "NOT RUN" in paragraph:
+            if "NOT RUN" in paragraph or "FAIL" in paragraph:
                 notes_missing.append(prefix)
 
     failures = [row["check"] for row in functional if row["result"] == "FAIL"]
@@ -114,11 +117,12 @@ def validate_report(text: str) -> dict:
     sustained_incomplete = [row["time"] for row in sustained
                             if row["result"] != "RECORDED"]
     complete = not (
-        identity_missing or failures or invalid or not_run
+        identity_missing or identity_failed or failures or invalid or not_run
         or sustained_incomplete or notes_missing)
     return {
         "complete": complete,
         "identity_missing": identity_missing,
+        "identity_failed": identity_failed,
         "functional": functional,
         "not_run": not_run,
         "failures": failures,
@@ -151,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Phase 1 report completeness: {'COMPLETE' if result['complete'] else 'INCOMPLETE'}")
         if result["identity_missing"]:
             print("Identity fields missing: " + ", ".join(result["identity_missing"]))
+        if result["identity_failed"]:
+            print("Identity fields FAIL: " + ", ".join(result["identity_failed"]))
         if result["not_run"]:
             print(f"Functional checks NOT RUN: {len(result['not_run'])}")
         if result["failures"]:
