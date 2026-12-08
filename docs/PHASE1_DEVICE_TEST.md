@@ -119,3 +119,19 @@ Attach/cite evidence only if the tester consents; screenshots can contain privat
 notifications. A missing measurement stays NOT RUN, not PASS. Review results,
 fix failures and retest on representative hardware before declaring Phase 1
 complete; this single-device template does not define the future device matrix.
+
+## Validate the filled report (completeness only)
+
+Keep the original template for future devices and validate a filled copy:
+
+```sh
+python3 scripts/check-phase1-report.py path/to/filled-device-test.md --json
+```
+
+Exit status 0 requires every identity field and required functional/sustained
+row to be present, all functional results to be PASS, and the session notes to
+be recorded. Status 1 means the report is incomplete, has a FAIL/invalid result
+or still contains a required `NOT RUN`; status 2 means the file could not be
+read. The validator does not verify that observations were made on a real
+phone, judge evidence quality, or mark Phase 1 complete. Review the results and
+retained evidence separately before making that decision.

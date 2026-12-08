@@ -49,6 +49,8 @@ jobs:
         run: python3 tests/test_android_device_check.py
       - name: Test physical frame-pacing collector
         run: python3 tests/test_android_frame_pacing.py
+      - name: Test Phase 1 physical report validator
+        run: python3 tests/test_phase1_report.py
       - name: Test APK structural inspector
         run: python3 tests/test_android_apk_structure.py
       - name: Test APK verification wiring
