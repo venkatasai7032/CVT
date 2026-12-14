@@ -69,24 +69,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Test emulator smoke logic
-        run: python3 tests/test_android_emulator_smoke.py
-      - name: Test export diagnostic redaction
-        run: python3 tests/test_ci_export_report.py
+      - name: Test Python diagnostic tooling
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Test failure annotation wiring
         run: ./tests/test-ci-annotations.sh
-      - name: Test Godot archive checksum verification
-        run: python3 tests/test_godot_download_verification.py
-      - name: Test Android toolchain diagnostic
-        run: python3 tests/test_android_toolchain.py
-      - name: Test Android device diagnostic
-        run: python3 tests/test_android_device_check.py
-      - name: Test physical frame-pacing collector
-        run: python3 tests/test_android_frame_pacing.py
-      - name: Test Phase 1 physical report validator
-        run: python3 tests/test_phase1_report.py
-      - name: Test APK structural inspector
-        run: python3 tests/test_android_apk_structure.py
       - name: Test APK verification wiring
         run: ./tests/test-android-apk-verification.sh
       - name: Install Godot 4.4.1

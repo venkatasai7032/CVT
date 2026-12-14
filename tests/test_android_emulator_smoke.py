@@ -1480,6 +1480,15 @@ class FailureDiagnosticsTests(unittest.TestCase):
         self.assertNotIn('unrelated next line', contexts[0])
         self.assertEqual(contexts[1], 'E/godot: ERROR: another failure')
 
+class CIHarnessTests(unittest.TestCase):
+    def test_workflows_use_unittest_discovery(self):
+        root = Path(__file__).resolve().parents[1]
+        for name in ('android-debug.yml', 'mobile-tests.yml'):
+            text = (root / '.github' / 'workflows' / name).read_text()
+            self.assertIn('python3 -m unittest discover -s tests', text)
+            self.assertNotRegex(text, r'python3 tests/test_[A-Za-z0-9_]+\.py')
+
+
 if __name__ == '__main__':
     unittest.main()
 

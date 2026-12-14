@@ -41,24 +41,10 @@ jobs:
           test -x "$ANDROID_HOME/platform-tools/adb" || { echo '::error::Android SDK platform-tools missing'; exit 1; }
           test -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" || { echo '::error::Android SDK build-tools 34.0.0 missing'; exit 1; }
           test -d "$ANDROID_HOME/platforms/android-34" || { echo '::error::Android platform 34 missing'; exit 1; }
-      - name: Test emulator smoke logic
-        run: python3 tests/test_android_emulator_smoke.py
-      - name: Test export diagnostic redaction
-        run: python3 tests/test_ci_export_report.py
+      - name: Test Python diagnostic tooling
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Test failure annotation wiring
         run: ./tests/test-ci-annotations.sh
-      - name: Test Godot archive checksum verification
-        run: python3 tests/test_godot_download_verification.py
-      - name: Test Android toolchain diagnostic
-        run: python3 tests/test_android_toolchain.py
-      - name: Test Android device diagnostic
-        run: python3 tests/test_android_device_check.py
-      - name: Test physical frame-pacing collector
-        run: python3 tests/test_android_frame_pacing.py
-      - name: Test Phase 1 physical report validator
-        run: python3 tests/test_phase1_report.py
-      - name: Test APK structural inspector
-        run: python3 tests/test_android_apk_structure.py
       - name: Test APK verification wiring
         run: ./tests/test-android-apk-verification.sh
       - name: Download Godot editor and Android template
@@ -149,7 +135,7 @@ jobs:
           name: vice-patrol-android-debug
           path: emulator-apk
       - name: Check emulator smoke logic
-        run: python3 tests/test_android_emulator_smoke.py
+        run: python3 -m unittest discover -s tests -p 'test_android_emulator_smoke.py'
       # Compile a CI-only shell injector; it is never packaged into the game.
       - name: Build emulator framework multitouch injector
         run: |
