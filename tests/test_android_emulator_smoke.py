@@ -682,10 +682,6 @@ class EmulatorGuardTests(unittest.TestCase):
                 self.assertNotIn('install', runner.call_args.args[0])
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class EmulatorCutoutTests(unittest.TestCase):
     corner = smoke.CUTOUT_OVERLAY_PREFIX + 'corner'
     tall = smoke.CUTOUT_OVERLAY_PREFIX + 'tall'
@@ -1304,6 +1300,31 @@ class ErrorStageTests(unittest.TestCase):
         self.assertIn('STAGE second: total=3 delta=2', text)
         self.assertIn('ERROR E/godot: ERROR: two', text)
 
+    def test_error_stage_bounds_context_and_keeps_all_summaries(self):
+        class Fake:
+            def __init__(self):
+                self.calls = 0
+
+            def run(self, *args, **kwargs):
+                self.calls += 1
+                return ''.join(
+                    f'E/godot: ERROR: synthetic {index}\n'
+                    f'E/godot:    at: {"x" * 2000} (source.cpp:{index})\n'
+                    for index in range(self.calls * 10))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stage_file = Path(tmp) / 'stages.txt'
+            emu = Fake()
+            count = 0
+            for index in range(10):
+                count = smoke.record_error_stage(emu, stage_file, f'stage{index}', count)
+            text = stage_file.read_text()
+        self.assertEqual(count, 100)
+        self.assertEqual(text.count('STAGE stage'), 10)
+        self.assertEqual(text.count('ERROR E/godot'), 30)
+        self.assertIn('STAGE stage9: total=100 delta=10', text)
+        self.assertLess(len(text.encode()), 64 * 1024)
+
     def test_error_stage_log_failure_does_not_raise(self):
         class Fake:
             def run(self, *args, **kwargs):
@@ -1392,6 +1413,31 @@ class FailureDiagnosticsTests(unittest.TestCase):
                       output.getvalue())
         self.assertIn('Godot error stages: STAGE rotation/touch/lifecycle: total=1 delta=1', report)
 
+    def test_oversized_stage_file_still_surfaces_tail_summary(self):
+        class Fake:
+            def require_emulator(self):
+                pass
+
+            def run(self, *args, **kwargs):
+                if args[0] == 'logcat' and '-s' in args:
+                    return 'E/godot: ERROR: synthetic failure\n'
+                if args[0] == 'logcat':
+                    return ''
+                return ''
+
+        with tempfile.TemporaryDirectory() as tmp:
+            screenshot = Path(tmp) / 'last.png'
+            screenshot.write_bytes(png())
+            (Path(tmp) / 'godot-error-stages.txt').write_text(
+                'x' * (70 * 1024) + '\nSTAGE cutout probe: total=119 delta=119\n')
+            with patch.object(smoke, 'Emulator', return_value=Fake()), \
+                    redirect_stdout(io.StringIO()) as output:
+                smoke.failure_diagnostics('adb', screenshot)
+            report = (Path(tmp) / 'failure-diagnostics.txt').read_text()
+        self.assertIn('::error::Emulator Godot error stage: STAGE cutout probe: total=119 delta=119',
+                      output.getvalue())
+        self.assertIn('Godot error stages: STAGE cutout probe: total=119 delta=119', report)
+
     def test_failure_error_annotations_are_bounded_and_sanitized(self):
         class Fake:
             def require_emulator(self):
@@ -1433,3 +1479,10 @@ class FailureDiagnosticsTests(unittest.TestCase):
         self.assertIn('texture_free', contexts[0])
         self.assertNotIn('unrelated next line', contexts[0])
         self.assertEqual(contexts[1], 'E/godot: ERROR: another failure')
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+if __name__ == '__main__':
+    unittest.main()

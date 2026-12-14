@@ -310,10 +310,13 @@ def record_error_stage(emu: Emulator, stage_file: Path, label: str, previous: in
     delta = max(0, len(errors) - previous)
     with stage_file.open('a', encoding='utf-8') as handle:
         handle.write(f'STAGE {label}: total={len(errors)} delta={delta}\n')
-        if delta:
-            for context in contexts[-delta:]:
-                safe = ''.join(c for c in context if 32 <= ord(c) < 127)
-                handle.write(f'ERROR {safe[:900]}\n')
+        # Keep the evidence file bounded even when Godot emits thousands of
+        # identical errors. Three context blocks per stage preserve the first
+        # changed stage's source without hiding its summary behind a size cap.
+        new_contexts = contexts[-delta:] if delta else []
+        for context in new_contexts[:3]:
+            safe = ''.join(c for c in context if 32 <= ord(c) < 127)
+            handle.write(f'ERROR {safe[:600]}\n')
     return len(errors)
 
 
@@ -347,8 +350,16 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
         stage_file = screenshot.parent / 'godot-error-stages.txt'
         stage_lines = []
         try:
-            if stage_file.is_file() and stage_file.stat().st_size <= 64 * 1024:
-                stage_lines = [line for line in stage_file.read_text(encoding='utf-8').splitlines()
+            if stage_file.is_file():
+                # Read at most the tail 64 KiB. Stage summaries are short and
+                # the writer caps per-stage contexts, but an older oversized
+                # evidence file must still surface its latest changed stage.
+                with stage_file.open('rb') as handle:
+                    handle.seek(0, os.SEEK_END)
+                    size = handle.tell()
+                    handle.seek(max(0, size - 64 * 1024))
+                    stage_text = handle.read().decode('utf-8', 'replace')
+                stage_lines = [line for line in stage_text.splitlines()
                                if line.startswith('STAGE ') and ' delta=' in line
                                and ' delta=0' not in line]
         except OSError:
