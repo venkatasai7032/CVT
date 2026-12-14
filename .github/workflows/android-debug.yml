@@ -187,6 +187,7 @@ jobs:
           VP_EMULATOR_EMIT_THUMB: '1'
           DISPLAY: ':99'
           LIBGL_ALWAYS_SOFTWARE: '1'
+          INSTALL_SETTLE_SECONDS: ${{ github.event.inputs.install_settle_seconds || '15' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 34
@@ -195,8 +196,6 @@ jobs:
           profile: pixel_2
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu host -no-snapshot -noaudio -no-boot-anim
-          env:
-            INSTALL_SETTLE_SECONDS: ${{ github.event.inputs.install_settle_seconds || '15' }}
           script: ./scripts/ci-run-annotated.sh python3 scripts/test-android-emulator.py --apk emulator-apk/vice-patrol-debug.apk --output "$RUNNER_TEMP/vice-patrol-emulator" --multitouch-dex "$RUNNER_TEMP/vp-inject-dex/classes.dex" --install-settle-seconds "$INSTALL_SETTLE_SECONDS"
       - name: Upload emulator screenshots
         if: always()
