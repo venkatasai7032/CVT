@@ -1279,6 +1279,43 @@ class EmulatorRelaunchTests(unittest.TestCase):
             smoke.relaunch_emulator_game(fake)
 
 
+class ErrorStageTests(unittest.TestCase):
+    def test_error_stage_tracks_totals_and_deltas(self):
+        class Fake:
+            def __init__(self):
+                self.calls = 0
+
+            def run(self, *args, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    return 'E/godot: ERROR: one\nE/godot:    at: texture_free (source.cpp:1)\n'
+                return ('E/godot: ERROR: one\nE/godot:    at: texture_free (source.cpp:1)\n'
+                        'E/godot: ERROR: two\nE/godot: ERROR: three\n')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stage_file = Path(tmp) / 'stages.txt'
+            emu = Fake()
+            count = smoke.record_error_stage(emu, stage_file, 'first', 0)
+            self.assertEqual(count, 1)
+            count = smoke.record_error_stage(emu, stage_file, 'second', count)
+            self.assertEqual(count, 3)
+            text = stage_file.read_text()
+        self.assertIn('STAGE first: total=1 delta=1', text)
+        self.assertIn('STAGE second: total=3 delta=2', text)
+        self.assertIn('ERROR E/godot: ERROR: two', text)
+
+    def test_error_stage_log_failure_does_not_raise(self):
+        class Fake:
+            def run(self, *args, **kwargs):
+                raise RuntimeError('log unavailable')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stage_file = Path(tmp) / 'stages.txt'
+            count = smoke.record_error_stage(Fake(), stage_file, 'rotation', 7)
+            self.assertEqual(count, 7)
+            self.assertIn('logcat unavailable', stage_file.read_text())
+
+
 class FailureDiagnosticsTests(unittest.TestCase):
     def test_log_command_failures_do_not_abort_remaining_diagnostics(self):
         class Fake:
@@ -1329,6 +1366,31 @@ class FailureDiagnosticsTests(unittest.TestCase):
         self.assertIn('Emulator-only Godot errors:', output.getvalue())
         self.assertIn('::error::Emulator-only Godot runtime error: E/godot: ERROR: synthetic failure',
                       output.getvalue())
+
+    def test_failure_report_surfaces_error_stage(self):
+        class Fake:
+            def require_emulator(self):
+                pass
+
+            def run(self, *args, **kwargs):
+                if args[0] == 'logcat' and '-s' in args:
+                    return 'E/godot: ERROR: synthetic failure\n'
+                if args[0] == 'logcat':
+                    return ''
+                return ''
+
+        with tempfile.TemporaryDirectory() as tmp:
+            screenshot = Path(tmp) / 'last.png'
+            screenshot.write_bytes(png())
+            (Path(tmp) / 'godot-error-stages.txt').write_text(
+                'STAGE rotation/touch/lifecycle: total=1 delta=1\n')
+            with patch.object(smoke, 'Emulator', return_value=Fake()), \
+                    redirect_stdout(io.StringIO()) as output:
+                smoke.failure_diagnostics('adb', screenshot)
+            report = (Path(tmp) / 'failure-diagnostics.txt').read_text()
+        self.assertIn('::error::Emulator Godot error stage: STAGE rotation/touch/lifecycle: total=1 delta=1',
+                      output.getvalue())
+        self.assertIn('Godot error stages: STAGE rotation/touch/lifecycle: total=1 delta=1', report)
 
     def test_failure_error_annotations_are_bounded_and_sanitized(self):
         class Fake:

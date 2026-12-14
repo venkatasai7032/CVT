@@ -296,6 +296,27 @@ def enable_startup_diagnostics(emu: Emulator) -> None:
         print('::warning::Disposable emulator verbose lifecycle logging unavailable')
 
 
+def record_error_stage(emu: Emulator, stage_file: Path, label: str, previous: int) -> int:
+    """Record cumulative Godot errors after a smoke stage without failing it."""
+    try:
+        log = emu.run('logcat', '-d', '-v', 'brief', '-t', '10000',
+                      '-s', 'godot:V', '*:S', timeout=30)
+        errors = godot_error_lines(log)
+        contexts = godot_error_context(log, limit=max(1, len(errors)))
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        with stage_file.open('a', encoding='utf-8') as handle:
+            handle.write(f'STAGE {label}: logcat unavailable\n')
+        return previous
+    delta = max(0, len(errors) - previous)
+    with stage_file.open('a', encoding='utf-8') as handle:
+        handle.write(f'STAGE {label}: total={len(errors)} delta={delta}\n')
+        if delta:
+            for context in contexts[-delta:]:
+                safe = ''.join(c for c in context if 32 <= ord(c) < 127)
+                handle.write(f'ERROR {safe[:900]}\n')
+    return len(errors)
+
+
 def failure_diagnostics(adb: str, screenshot: Path) -> None:
     # Only the fixed, verified disposable emulator is queried. Never use this
     # on a physical device: logcat can contain private data on a real phone.
@@ -323,8 +344,20 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
         crash_lines = crash.splitlines()
         engine_errors = godot_error_lines(engine)
         error_context = godot_error_context(engine)
+        stage_file = screenshot.parent / 'godot-error-stages.txt'
+        stage_lines = []
+        try:
+            if stage_file.is_file() and stage_file.stat().st_size <= 64 * 1024:
+                stage_lines = [line for line in stage_file.read_text(encoding='utf-8').splitlines()
+                               if line.startswith('STAGE ') and ' delta=' in line
+                               and ' delta=0' not in line]
+        except OSError:
+            pass
         # The artifact can be unavailable when its storage host is blocked.
         # Surface a few bounded, sanitized error lines as annotations too.
+        for line in stage_lines[:3]:
+            safe = ''.join(c for c in line if 32 <= ord(c) < 127).replace('%', '%25')[:280]
+            print(f'::error::Emulator Godot error stage: {safe}')
         for context in error_context:
             safe = ''.join(c for c in context if 32 <= ord(c) < 127).replace('%', '%25')[:600]
             print(f'::error::Emulator-only Godot runtime error: {safe}')
@@ -334,6 +367,7 @@ def failure_diagnostics(adb: str, screenshot: Path) -> None:
             # to the uploaded emulator evidence directory.
             'Godot errors': engine_errors[-15:],
             'Godot error context': error_context,
+            'Godot error stages': stage_lines,
             'Godot first': engine_lines[:15],
             'Godot last': engine_lines[-15:],
             # Tombstones can have hundreds of frames; the beginning contains
@@ -1202,6 +1236,9 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     enable_startup_diagnostics(emu)
     emu.run('logcat', '-c')
     output.mkdir(parents=True, exist_ok=True)
+    stage_file = output / 'godot-error-stages.txt'
+    stage_file.write_text('# Godot error counts by emulator smoke stage\n', encoding='utf-8')
+    error_count = 0
     sha = hashlib.sha256(apk.read_bytes()).hexdigest()
     result = emu.run('install', '-r', str(apk), timeout=180)
     if 'Success' not in result:
@@ -1224,6 +1261,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     emu.require_running()
     resumed = emu.screenshot(output / '03-resume.png')
     require_resumed_view(before, resumed)
+    error_count = record_error_stage(emu, stage_file, 'initial pause/resume', error_count)
     # Fixed 1280x720 CI emulator geometry. Exercise the native touchscreen
     # buttons separately from Android Back; not a multi-touch or phone test.
     emu.run('shell', 'input', 'touchscreen', 'tap', '1195', '47')
@@ -1236,6 +1274,7 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     emu.require_running()
     touch_resumed = emu.screenshot(output / '05-resume-touch.png')
     require_resumed_view(before, touch_resumed)
+    error_count = record_error_stage(emu, stage_file, 'touch pause/resume', error_count)
     # Hold an injected movement swipe while HOME backgrounds the game. This
     # is one finger on a disposable emulator, not a real multi-touch test.
     markers = ('VP_ANDROID_TOUCH_MOVED', 'VP_ANDROID_TOUCH_LOOKED', 'VP_ANDROID_MOTION_STOPPED')
@@ -1279,17 +1318,25 @@ def run_smoke(adb: str, apk: Path, output: Path, multitouch_dex: Path | None = N
     emu.require_running()
     after_background = emu.screenshot(output / '08-after-foreground-resume.png')
     require_resumed_view(pre_home, after_background)
+    error_count = record_error_stage(emu, stage_file, 'background/foreground', error_count)
     emu.run('shell', 'input', 'touchscreen', 'swipe', '900', '350', '1050', '350', '1500', timeout=30)
     wait_for_marker(emu, markers[1])
     emu.screenshot(output / '09-after-look.png')
     emu.require_running()
+    error_count = record_error_stage(emu, stage_file, 'single-finger look', error_count)
     if multitouch_dex is not None:
         exercise_emulator_multitouch(emu, multitouch_dex)
+        error_count = record_error_stage(emu, stage_file, 'multitouch', error_count)
     exercise_emulator_settings_restart(emu, output)
+    error_count = record_error_stage(emu, stage_file, 'settings restart', error_count)
     exercise_emulator_landscape_rotation(emu, output, touch_check=True)
+    error_count = record_error_stage(emu, stage_file, 'rotation/touch/lifecycle', error_count)
     exercise_emulator_frame_monitor(emu, output)
+    error_count = record_error_stage(emu, stage_file, 'frame monitor', error_count)
     probe_emulator_system_ui_interruption(emu, output)
+    error_count = record_error_stage(emu, stage_file, 'system UI probe', error_count)
     exercise_emulator_cutout_insets(emu, output)
+    error_count = record_error_stage(emu, stage_file, 'cutout probe', error_count)
     errors = godot_error_lines(emu.run('logcat', '-d', '-v', 'brief', '-s', 'godot:V', '*:S', timeout=30))
     if errors:
         raise RuntimeError(
