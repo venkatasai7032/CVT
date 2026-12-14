@@ -1,6 +1,6 @@
 # Project handoff for future sessions
 
-Before changing this project, read `docs/PROJECT_STATUS.md` and `README.md`. The user wants a substantial cops-versus-thieves game, developed in stages, with visual quality comparable to early-2000s GTA Vice City. Do not present the current prototype as that finished game or claim graphics parity without evidence. Preserve original/licensed assets and record provenance.
+Before changing this project, read `docs/PROJECT_STATUS.md`, `docs/REMAINING_WORK.md` and `README.md`. The user wants a substantial cops-versus-thieves game, developed in stages, with visual quality comparable to early-2000s GTA Vice City. Do not present the current prototype as that finished game or claim graphics parity without evidence. Preserve original/licensed assets and record provenance.
 
 After each substantial work session, update `docs/PROJECT_STATUS.md`: what actually changed, how it was tested, known issues, and the next concrete steps. Keep it factual; distinguish planned work from implemented work. The user speaks Telugu and requested a durable handoff for new chats.
 
@@ -10,4 +10,4 @@ The user's product is a substantial native mobile open-world game, not a website
 
 ## New-chat continuation prompt
 
-> Read `AGENTS.md`, `docs/PROJECT_STATUS.md`, `docs/MOBILE_ROADMAP.md` and `mobile/README.md`. Continue the native Godot mobile cops-versus-thieves game autonomously, one phase at a time, starting with the current Phase 1. Do not claim a phase is complete before its documented gate is met, and do not ask for routine permission. The selected image `concepts/vice-patrol-mobile-visual-target.png` is an aspirational visual target, not a screenshot. Preserve original/licensed assets, document real verification and blockers, update the phase count and handoff, and never present the legacy web prototype as the requested mobile game.
+> Read `AGENTS.md`, `docs/PROJECT_STATUS.md`, `docs/REMAINING_WORK.md`, `docs/MOBILE_ROADMAP.md` and `mobile/README.md`. Continue the native Godot mobile cops-versus-thieves game autonomously, one phase at a time, starting with the current Phase 1. Do not claim a phase is complete before its documented gate is met, and do not ask for routine permission. The selected image `concepts/vice-patrol-mobile-visual-target.png` is an aspirational visual target, not a screenshot. Preserve original/licensed assets, document real verification and blockers, update the phase count and handoff, and never present the legacy web prototype as the requested mobile game.

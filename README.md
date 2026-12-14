@@ -1,6 +1,6 @@
 # Vice Patrol — native mobile open-world project
 
-The primary product is now the Godot 4 native mobile game in [`mobile/`](mobile/README.md), targeting Android first and iOS later. The large original cops-and-thieves open-world game is planned in **12 phases**; phase 1 is in progress and none are complete. See [`docs/MOBILE_ROADMAP.md`](docs/MOBILE_ROADMAP.md) for phase gates and the new-chat prompt, and [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) for current evidence. No Android APK or on-device test is available yet.
+The primary product is now the Godot 4 native mobile game in [`mobile/`](mobile/README.md), targeting Android first and iOS later. The large original cops-and-thieves open-world game is planned in **12 phases**; phase 1 is in progress and none are complete. See [`docs/MOBILE_ROADMAP.md`](docs/MOBILE_ROADMAP.md) for phase gates and the new-chat prompt, [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) for current evidence, and [`docs/REMAINING_WORK.md`](docs/REMAINING_WORK.md) for the incomplete-item register. GitHub Actions has built and signature-verified disposable-key debug APKs, but no physical-phone test has occurred and no APK is a release build.
 
 The section below documents the earlier browser prototype, retained as reference. It is not the mobile app or the finished game.
 
