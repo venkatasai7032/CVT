@@ -59,6 +59,12 @@ evidence quality. Do not change `NOT RUN` to PASS without an observation.
    threshold. The 15-second QEMU-only delay is an experiment, not a product fix.
    Relevant runs: `49274835932` and `49280115493` failed; `49275833800`,
    `49275837955`, `49280119738` and `49280123778` passed.
+   A source audit in `docs/ANDROID_ASSET_PATH_RELAUNCH.md` found that Godot
+   4.4.1's standard template uses compile SDK 34 and cannot normally declare
+   the API-36-public `assetsPaths` token. A custom Android build with an
+   API-36-capable toolchain is a possible future experiment, not a proven fix;
+   ordinary export-preset changes and Godot upgrades alone are not a
+   demonstrated mitigation.
 2. **Intermittent `Parameter "t" is null`:** one Android run emitted 119 lines
    (`47500765556`) before source-context diagnostics were available. It has not
    recurred in later passing runs. The cause is unknown and no fix is claimed.
